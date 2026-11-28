@@ -37,15 +37,15 @@
  "sched": {
   "ballistic": 1795788352923,
   "missile": 1795845369852,
-  "situation": 1795902689561,
+  "situation": 1795903304964,
   "launch": 1795896059595,
   "ballisticLive": 1795610484064,
   "strat": 1795726934588
  },
  "heat": {
-  "lastDay": "2026-11-27",
-  "sentAt": 1795816900290,
-  "rows": 1307
+  "lastDay": "2026-11-28",
+  "sentAt": 1795903311184,
+  "rows": 1510
  },
  "strat": {
   "sent": {
