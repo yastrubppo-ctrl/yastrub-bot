@@ -1,0 +1,26 @@
+name: Тести
+
+on:
+  push:
+    paths: ['bot/**', '.github/workflows/test.yml']
+  pull_request:
+    paths: ['bot/**', '.github/workflows/test.yml']
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # тестам браузер не потрібен — Chromium не завантажуємо
+      - name: Install npm deps
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+        run: npm install --prefix bot --no-audit --no-fund
+      - name: Run tests
+        working-directory: bot
+        run: npm test
