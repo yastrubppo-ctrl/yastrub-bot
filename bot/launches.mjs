@@ -517,7 +517,7 @@ export function formatEvents(events, footerHtml) {
     const bs = events.filter(e => e.kind === 'ballistic' && e.status === status);
     if (!bs.length) continue;
     const onlyK = bs.every(e => (e.missiles || []).length && e.missiles.every(m => m === 'Іскандер-К'));   // крилаті «Іскандер-К» з тих самих комплексів
-    const head = onlyK ? (status === 'launch' ? '🚀🔴 Пуски ракет Іскандер-К' : '🚨 Загроза пусків ракет Іскандер-К') : status === 'launch' ? '🚀🔴 Пуски балістики' : '🚨 Загроза застосування балістики';
+    const head = onlyK ? (status === 'launch' ? '🚀🔴 Пуски ракет Іскандер-К' : '🚨 Загроза пусків ракет Іскандер-К') : status === 'launch' ? '🚀🔴 Пуски балістики' : '🚨 Загроза балістики';
     const lines = bs.map(b => {
       const mis = b.missiles && b.missiles.length ? b.missiles.join(' / ') : '';
       const n = b.count ? b.count : null;
@@ -562,7 +562,7 @@ export function formatEvents(events, footerHtml) {
       const cnt = d.count != null ? '+' + d.count + (d.unitWagons ? ' ваг.' : d.unitTrains ? ' ешел.' : '') + ' ' : '';
       return (d.transport === 'залізницею' ? '🚆 ' : d.transport === 'повітрям' ? '✈️ ' : d.transport === 'автотранспортом' ? '🚛 ' : '📦 ') + esc(place) + ' — ' + esc(cnt + cargo + (det ? ' (' + det + ')' : '') + (d.transport ? ', ' + d.transport : ''));
     });
-    blocks.push('📦 Доставка на пускові майданчики\n' + lines.join('\n'));
+    blocks.push('📦 Доставка\n' + lines.join('\n'));
   }
   return blocks.length ? blocks.join('\n\n') + (footerHtml ? '\n\n' + footerHtml : '') : '';
 }

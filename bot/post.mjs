@@ -27,6 +27,11 @@ const SITUATION_MIN = Number(process.env.SITUATION_MIN ?? 10);      // зага�
 const RUN_SEC       = Number(process.env.RUN_SEC ?? process.env.NEWS_WATCH_SEC ?? 0);   // скільки секунд працювати безперервно (0 = один прохід і вихід)
 const POLL_SEC      = Number(process.env.POLL_SEC || 3);            // як часто перевіряти новини і цілі на карті (секунди)
 const RELOAD_MIN    = Number(process.env.RELOAD_MIN || 30);         // перезавантажувати сторінку кожні N хв (проти витоків пам'яті у довгому запуску)
+// ── Менш нав'язливо ──
+const QUIET         = process.env.QUIET !== '0';                    // QUIET=0 — усі повідомлення зі звуком, як раніше. Інакше звук лише для термінового (балістика, пуски, КАБ, вибухи, виліт/пуск стратегів)
+const QUIET_GAP_MIN = Number(process.env.QUIET_GAP_MIN ?? 60);      // зведення по ракетах/БпЛА: перше після такої перерви — зі звуком (почалась атака), наступні — тихо
+const SAME_RESEND_MIN = Number(process.env.SAME_RESEND_MIN ?? 30); // однакове зведення (ті самі цілі) не повторюємо частіше ніж раз на стільки хвилин
+const FOOTER_ALERTS = process.env.FOOTER_ALERTS === '1';            // підпис сайту під короткими текстовими алертами (за замовч. лише під зведеннями з картою)
 if (!TG_BOT_TOKEN || !TG_CHAT_ID || !SITE_URL) { console.log('::error::Потрібні TG_BOT_TOKEN, TG_CHAT_ID, SITE_URL (secrets/env у workflow)'); process.exit(1); }
 
 const api = async (m, body) => {
@@ -76,12 +81,16 @@ function saveState() {
   fs.mkdirSync(new URL('../state/', import.meta.url), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 }
-async function sendText(html) {
+// silent: true — повідомлення приходить без звуку (disable_notification)
+const quietFlag = (fd, silent) => { if (QUIET && silent) fd.append('disable_notification', 'true'); return fd; };
+const alertFooter = fh => (FOOTER_ALERTS && fh ? '\n\n' + fh : '');
+async function sendText(html, { silent = false } = {}) {
   const body = new FormData();
   body.append('chat_id', TG_CHAT_ID);
   body.append('parse_mode', 'HTML');
   body.append('disable_web_page_preview', 'true');
   body.append('text', html);
+  quietFlag(body, silent);
   return api('sendMessage', body);
 }
 
@@ -167,7 +176,7 @@ async function newsPass(label) {
   ];
   for (const [key, name, evs] of channels) {
     if (!evs.length || !due(key)) continue;
-    const res = await sendText(formatEvents(evs, footerHtml));
+    const res = await sendText(formatEvents(evs, FOOTER_ALERTS ? footerHtml : ''), { silent: evs.every(e => e.kind === 'delivery') });
     console.log(`Пуски з новин (${name}):`, JSON.stringify(res).slice(0, 200));
     if (res.ok) { evs.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); mark(key); }
     else console.log(`::warning::Новини (${name}) не надіслано: ${res.description}`);
@@ -188,7 +197,7 @@ if (pa) {
   if (!pa.occReady) console.log('⚠️ DeepState не завантажився — КАБ-попередження пропущено в цьому запуску.');
   const fresh = !pa.occReady ? [] : pa.alerts.filter(a => !state.kab[a.key] || now - state.kab[a.key] > KAB_COOLDOWN_MIN * 60000);
   if (fresh.length) {
-    const res = await sendText(fresh.map(a => a.text).join('\n') + '\n\n' + pa.footerHtml);
+    const res = await sendText(fresh.map(a => a.text).join('\n') + alertFooter(pa.footerHtml));
     console.log('КАБ-попередження:', JSON.stringify(res).slice(0, 200));
     if (res.ok) { fresh.forEach(a => { state.kab[a.key] = now; }); saveState(); }
     else console.log(`::warning::КАБ-попередження не надіслано: ${res.description}`);
@@ -371,15 +380,15 @@ function splitCaption(html) {
 }
 async function sendRest(rest, replyTo) {
   if (!rest || !rest.trim()) return;
-  const b = new FormData(); b.append('chat_id', TG_CHAT_ID); b.append('parse_mode', 'HTML'); b.append('disable_web_page_preview', 'true');
+  const b = quietFlag(new FormData(), true); b.append('chat_id', TG_CHAT_ID); b.append('parse_mode', 'HTML'); b.append('disable_web_page_preview', 'true');
   b.append('text', rest); if (replyTo) b.append('reply_to_message_id', String(replyTo));
   let r = await api('sendMessage', b);
-  if (!r.ok) { const b2 = new FormData(); b2.append('chat_id', TG_CHAT_ID); b2.append('text', rest.replace(/<[^>]*>/g, '')); if (replyTo) b2.append('reply_to_message_id', String(replyTo)); r = await api('sendMessage', b2); }
+  if (!r.ok) { const b2 = quietFlag(new FormData(), true); b2.append('chat_id', TG_CHAT_ID); b2.append('text', rest.replace(/<[^>]*>/g, '')); if (replyTo) b2.append('reply_to_message_id', String(replyTo)); r = await api('sendMessage', b2); }
   console.log('sendMessage (продовження)', JSON.stringify(r).slice(0, 160));
 }
-async function sendReport(text, shotBuf) {
+async function sendReport(text, shotBuf, { silent = false } = {}) {
   const shot = shotBuf || await takeShot();
-  const form = new FormData();
+  const form = quietFlag(new FormData(), silent);
   form.append('chat_id', TG_CHAT_ID);
   form.append('parse_mode', 'HTML');
   form.append('disable_web_page_preview', 'true');
@@ -391,13 +400,13 @@ async function sendReport(text, shotBuf) {
   let res = await api('sendPhoto', form);
   if (!res.ok && TOO_LONG(res.description)) {
     const { cap, rest } = splitCaption(text);
-    const f3 = new FormData(); f3.append('chat_id', TG_CHAT_ID); f3.append('parse_mode', 'HTML');
+    const f3 = quietFlag(new FormData(), silent); f3.append('chat_id', TG_CHAT_ID); f3.append('parse_mode', 'HTML');
     f3.append('caption', cap); f3.append('photo', new Blob([shot], { type: 'image/jpeg' }), 'map.jpg');
     res = await api('sendPhoto', f3);
     if (res.ok) await sendRest(rest, res.result && res.result.message_id);
   }
   if (!res.ok && /parse|entit|caption/i.test(String(res.description || ''))) {   // зламалась розмітка — шлемо той самий підпис простим текстом
-    const f2 = new FormData(); f2.append('chat_id', TG_CHAT_ID);
+    const f2 = quietFlag(new FormData(), silent); f2.append('chat_id', TG_CHAT_ID);
     f2.append('caption', fitCaption(String(text).replace(/<[^>]*>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')));
     f2.append('photo', new Blob([shot], { type: 'image/jpeg' }), 'map.jpg');
     res = await api('sendPhoto', f2);
@@ -425,10 +434,16 @@ async function summaryPass(key, cat, label) {
   const r = await page.evaluate(c => window.__tgBuild(c), cat);
   console.log(`${label}: цілей ${r.n} | відсічено: ТОТ ${r.skippedOcc}, поза Україною ${r.skippedOutside}, літаки ${r.skippedPlanes} | DeepState: ${r.occReady}`);
   if (!r.n) {
-    if (key === 'situation' && !SKIP_IF_EMPTY && await sendReport('✅ Активних цілей немає')) mark(key);
+    if (key === 'situation' && !SKIP_IF_EMPTY && await sendReport('✅ Активних цілей немає', null, { silent: true })) mark(key);
     return;                                           // порожнє зведення не надсилаємо і таймер не скидаємо
   }
-  if (await sendReport(r.html)) mark(key);
+  // те саме зведення, що й минулого разу (час у тексті не рахується) — не повторюємо, поки не мине SAME_RESEND_MIN
+  state.sig = state.sig || {};
+  const prev = state.sig[key] || {}, now = Date.now();
+  const sig = String(r.html).replace(/<[^>]*>/g, '').replace(/\d{1,2}[:.]\d{2}(?:[:.]\d{2,4})?/g, '').replace(/\s+/g, ' ').trim();
+  if (prev.s === sig && now - (prev.t || 0) < SAME_RESEND_MIN * 60000) { console.log(`${label}: без змін — пропускаю`); mark(key); return; }
+  const silent = now - (prev.t || 0) < QUIET_GAP_MIN * 60000;      // атака триває — оновлення без звуку
+  if (await sendReport(r.html, null, { silent })) { state.sig[key] = { s: sig, t: now }; mark(key); }
 }
 
 
@@ -437,9 +452,9 @@ async function summaryPass(key, cat, label) {
 //   1) загальна карта України (як в інших звітах);  2) кадр польоту стратегів (борти, рубіж пуску, траєкторії ракет).
 // Виліт, пусковий маневр, пуск, підліт ракет до кордону, повернення — ОДРАЗУ (незалежно від паузи); у польоті — оновлення раз на STRAT_MIN хв.
 const STRAT_URGENT = { launch: 5, maneuver: 4, takeoff: 3, etaBorder: 2, rtb: 1 };
-async function sendAlbum(text, shots) {
+async function sendAlbum(text, shots, { silent = false } = {}) {
   const go = cap => {
-    const fd = new FormData();
+    const fd = quietFlag(new FormData(), silent);
     fd.append('chat_id', TG_CHAT_ID);
     fd.append('media', JSON.stringify(shots.map((_, i) => ({ type: 'photo', media: 'attach://p' + i, ...(i === 0 ? { caption: cap, parse_mode: 'HTML' } : {}) }))));
     shots.forEach((b, i) => fd.append('p' + i, new Blob([b], { type: 'image/jpeg' }), 'p' + i + '.jpg'));
@@ -448,7 +463,7 @@ async function sendAlbum(text, shots) {
   let r = await go(String(text)), rest = '';                      // спершу весь текст підписом
   if (!r.ok && TOO_LONG(r.description)) { const sp = splitCaption(text); rest = sp.rest; r = await go(sp.cap); }
   console.log('sendMediaGroup', JSON.stringify(r).slice(0, 200));
-  if (!r.ok) { console.log(`::warning::Telegram sendMediaGroup: ${r.description}`); return sendReport(text, shots[0]); }   // запасний шлях — одне фото
+  if (!r.ok) { console.log(`::warning::Telegram sendMediaGroup: ${r.description}`); return sendReport(text, shots[0], { silent }); }   // запасний шлях — одне фото
   if (rest) await sendRest(rest, r.result && r.result[0] && r.result[0].message_id);
   return true;
 }
@@ -472,7 +487,7 @@ async function stratPass() {
     const txt = await page.evaluate(([k, key]) => StratSim.airReport(k, key), [e.k, e.key]);
     if (!txt) continue;
     console.log(`Стратегічна авіація (без скрінів): ${e.k}`);
-    const r = await sendText(txt + (footerHtml ? '\n\n' + footerHtml : ''));
+    const r = await sendText(txt + alertFooter(footerHtml), { silent: true });
     if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.strat.sent[e.key]; }
     saveState();
   }
@@ -503,7 +518,8 @@ async function stratPass() {
     await waitMapIdle(5000);
   }
   const text = html + (footerHtml ? '\n\n' + footerHtml : '');
-  const ok = shot2 ? await sendAlbum(text, [shot1, shot2]) : await sendReport(text, shot1);
+  const silent = !['launch', 'maneuver', 'takeoff'].includes(kind);   // звук — лише виліт, пусковий маневр і пуск
+  const ok = shot2 ? await sendAlbum(text, [shot1, shot2], { silent }) : await sendReport(text, shot1, { silent });
   if (ok) { fresh.forEach(e => { state.strat.sent[e.key] = now; }); mark('strat'); }
 }
 
@@ -534,7 +550,7 @@ async function stockPass() {
   if (state.stock.lastSig === sig) { console.log(`Наявність (${key}): без змін від минулого зведення — пропускаю`); return; }
   state.stock.lastSig = sig; saveState();
   console.log(`Наявність: зведення ${key}`);
-  const r = await sendText(html + (footerHtml ? '\n\n' + footerHtml : ''));
+  const r = await sendText(html + alertFooter(footerHtml), { silent: true });
   if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.stock.sent[key]; saveState(); }
 }
 
@@ -545,7 +561,7 @@ async function warnPass() {
     if (!it || !it.key || state.stock.sent[it.key]) continue;
     state.stock.sent[it.key] = Date.now(); saveState();
     console.log(`Попередження: ${it.key}`);
-    const r = await sendText(it.html + (footerHtml ? '\n\n' + footerHtml : ''));
+    const r = await sendText(it.html + alertFooter(footerHtml), { silent: true });
     if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.stock.sent[it.key]; saveState(); }
   }
 }
@@ -571,8 +587,11 @@ async function boomPass() {
   if (!fresh.length) return;
   const hm = ts => new Date(ts).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
   const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const lines = fresh.map(x => '📍 ' + esc(x.n) + (x.subs.length ? ' (' + esc(x.subs.join(', ')) + ')' : '') + ' — ' + hm(x.ts) + (x.k > 1 ? ' · підтверджують ' + x.k + ' джерела' : ''));
-  const html = '💥 <b>' + (fresh.length > 1 ? 'Вибухи' : 'Вибухи — ' + esc(fresh[0].n)) + '</b>\n' + lines.join('\n') + '\n<i>За даними моніторингових каналів</i>' + (footerHtml ? '\n\n' + footerHtml : '');
+  const tail = x => (x.subs.length ? ' (' + esc(x.subs.join(', ')) + ')' : '') + ' · ' + hm(x.ts) + (x.k > 1 ? ' · джерел: ' + x.k : '');
+  const html = (fresh.length > 1
+    ? '💥 <b>Вибухи</b>\n' + fresh.map(x => '📍 ' + esc(x.n) + tail(x)).join('\n')
+    : '💥 <b>Вибухи — ' + esc(fresh[0].n) + '</b>' + tail(fresh[0]))
+    + '\n<i>за даними моніторингових каналів</i>' + alertFooter(footerHtml);
   console.log(`Вибухи: ${fresh.map(x => x.n).join(', ')}`);
   const r = await sendText(html);
   if (r.ok) { fresh.forEach(x => { state.boom.sent[x.n] = now; }); state.boom.last = now; saveState(); }
@@ -593,7 +612,7 @@ async function midnightPass() {
   let ok = false;
   try {
     const shot = await page.screenshot({ type: 'jpeg', quality: 85 });
-    ok = await sendReport(rep.html, shot);
+    ok = await sendReport(rep.html, shot, { silent: true });
   } finally {
     await safe('__midnightClear', () => page.evaluate(() => window.__midnightClear && window.__midnightClear()));
   }
