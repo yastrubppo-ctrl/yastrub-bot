@@ -280,8 +280,21 @@ function ballCount(t) {
   return null;
 }
 
+// звіт про ЗАПАСИ цілим повідомленням: «Ворог здійснив накопичення … готовий до застосування. Брянська область — 18 балістичних…»
+// (рядки зі списку не мають слів «накопичення/наявність», тож без цього кожен рядок ставав «пуском»)
+const STOCK_MSG_RE = /накопичен|накоплен|зосереджен\p{L}*\s+(?:\p{L}+\s+){0,3}ракет|(?:в|у)\s+готовност|в\s+наявност|готов\p{L}*\s+до\s+застосуван|зберіга\p{L}*\s+(?:\p{L}+\s+){0,2}\d|трима\p{L}*\s+споряджен|арсенал/u;
+function isStockMsg(t) {
+  if (!STOCK_MSG_RE.test(t)) return false;
+  // «пускових локаціях/майданчиках» — не пуск; справжній пуск у тому ж повідомленні — не звіт
+  const rest = t.replace(/пусков\p{L}*\s+(?:локац|майданчик|площадк|позиц|установ)\p{L}*/gu, ' ');
+  return !LAUNCH_RE.test(rest) && !/(?:^|[^\p{L}])(?:атакував|атакуют|атакують|летит|летить|курсом\s+на)/u.test(rest);
+}
 export function parseNews(rawText) {
   const events = [];
+  if (isStockMsg(norm(stripEmoji(rawText)))) {   // запаси — облік у stock.js; тут лише можливі доставки зі списку
+    extractDeliveryLists(stripEmoji(rawText), events);
+    return events.filter(e => e.kind === 'delivery' && /достав|дов[еі]з|підв[еі]з|прибу/u.test(norm(rawText)));
+  }
   const text = extractDeliveryLists(stripEmoji(rawText), events);
   // підліт: «Подлет после 22:00»
   const tm = /(?:подл[её]т|п[іи]дл[іи]т)\D{0,20}?(п[іи]сля|после|до)?\s*(\d{1,2})[:.](\d{2})/iu.exec(text);
