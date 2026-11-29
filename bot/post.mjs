@@ -7,6 +7,8 @@ const { TG_BOT_TOKEN, TG_CHAT_ID, SITE_URL, VERCEL_BYPASS } = process.env;
 const SKIP_IF_EMPTY = process.env.SKIP_IF_EMPTY !== '0';
 const KAB_ALERTS = process.env.KAB_ALERTS !== '0';                       // KAB_ALERTS=0 вимикає попередження про літаки
 const KAB_COOLDOWN_MIN = Number(process.env.KAB_COOLDOWN_MIN || 60);
+const APPROACH_ALERTS = process.env.APPROACH_ALERTS !== '0';               // APPROACH_ALERTS=0 вимикає повідомлення «Підліт до міст»
+const APPROACH_COOLDOWN_MIN = Number(process.env.APPROACH_COOLDOWN_MIN || 30);   // про ту саму ціль і місто — не частіше ніж раз на N хв
 const NEWS_SEND = process.env.NEWS_SEND !== '0';                          // за замовчуванням пуски шле ЦЕЙ бот (один бот на все). NEWS_SEND=0 — не слати, квадрати на карті все одно блимають
 const NEWS_LAUNCHES = process.env.NEWS_LAUNCHES !== '0';                 // NEWS_LAUNCHES=0 вимикає пуски БпЛА/балістики з новин
 const NEWS_MAX_AGE_MIN = Number(process.env.NEWS_MAX_AGE_MIN || 20);     // беремо новини не старші за стільки хвилин
@@ -65,6 +67,7 @@ state.strat.v = 2;     // розпізнані новини про страте�
 state.stock = state.stock || { sent: {} };   // наявність БпЛА на пускових майданчиках: які снапшоти вже надіслано
 state.sched = state.sched || {};   // коли востаннє слали кожен тип: ballistic / launch / missile / situation
 state.boom = state.boom || { sent: {}, last: 0 };   // вибухи з новин: місто → коли востаннє публікували
+state.appr = state.appr || {};   // «Підліт до міст»: «ціль|місто» → коли повідомили
 function saveState() {
   const now = Date.now();
   for (const k of Object.keys(state.kab)) if (now - state.kab[k] > 24 * 3600000) delete state.kab[k];
@@ -73,6 +76,7 @@ function saveState() {
     state.strat.msgs = (state.strat.msgs || []).filter(m => m && now - m.ts < 14 * 3600000).slice(-150); }
   for (const k of Object.keys(state.stock.sent)) if (now - state.stock.sent[k] > 3 * 864e5) delete state.stock.sent[k];
   for (const k of Object.keys(state.boom.sent)) if (now - state.boom.sent[k] > 24 * 3600000) delete state.boom.sent[k];
+  for (const k of Object.keys(state.appr)) if (now - state.appr[k] > 6 * 3600000) delete state.appr[k];
   fs.mkdirSync(new URL('../state/', import.meta.url), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 }
@@ -196,6 +200,23 @@ if (pa) {
 }
 }
 
+
+// ══ ПІДЛІТ ДО МІСТ ══
+// Сайт (window.__tgApproach) знаходить цілі, що за ≤ 12 хв долетять до великого міста (обласні центри + до 4 найбільших міст
+// області). Пам'ять «що вже надіслано» — тут, у state/kab.json: повтори не йдуть навіть після перезавантаження сторінки/нового запуску.
+let lastApprCheck = 0;
+async function approachPass() {
+  if (!APPROACH_ALERTS || Date.now() - lastApprCheck < 30000) return;
+  lastApprCheck = Date.now();
+  const r = await safe('__tgApproach', () => page.evaluate(o => (window.__tgApproach ? window.__tgApproach(o) : null), { sent: state.appr, coolMin: APPROACH_COOLDOWN_MIN }), null);
+  if (!r) return;                                          // старий сайт без __tgApproach
+  if (!r.occReady) { console.log('⚠️ DeepState не завантажився — «Підліт до міст» пропущено в цьому проході.'); return; }
+  if (!r.n) return;
+  console.log(`Підліт до міст: ${r.cities.join(', ')} (цілей: ${r.n})`);
+  const res = await sendText(r.html);
+  if (res.ok) { const now = Date.now(); r.keys.forEach(k => { state.appr[k] = now; }); saveState(); }
+  else console.log(`::warning::«Підліт до міст» не надіслано: ${res.description}`);
+}
 
 // ══ СКРІНШОТ КАРТИ ══
 // Підготовка карти (стилі, шар «Окуповано», шар тривог, кадр, легенда) робиться ОДИН раз; далі лише знімаємо.
@@ -619,6 +640,7 @@ for (;;) {
       await safe('ракети', () => summaryPass('missile', 'missile', 'Ракети'));
       await safe('ситуація', () => summaryPass('situation', 'drone', 'Ситуація БпЛА'));
       await safe('КАБ', kabPass);
+      await safe('підліт до міст', approachPass);
       await safe('вибухи', boomPass);
       await safe('стратегічна авіація', stratPass);
       await safe('наявність БпЛА', stockPass);
