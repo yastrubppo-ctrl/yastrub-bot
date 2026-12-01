@@ -580,6 +580,34 @@ function donateText(evening) {
     '<code>' + card + '</code>'
   ].join('\n');
 }
+// посеред дня — прохання поширити канал (SHARE_SLOT="15:30", SHARE=0 вимикає, CHANNEL_LINK — посилання)
+const SHARE = process.env.SHARE !== '0';
+const SHARE_SLOT = process.env.SHARE_SLOT || '15:30';
+const CHANNEL_LINK = process.env.CHANNEL_LINK || 'https://t.me/yastrubppo';
+function shareText() {
+  return [
+    '📢 <b>Маю до вас невелике прохання!</b>',
+    '',
+    'Якщо канал «Яструб Моніторить» вам корисний — поділіться ним, будь ласка, з друзями, батьками, рідними та знайомими.',
+    '',
+    'Кожне поширення дуже допомагає мені як автору карти: просувати канал і карту та мотивує працювати далі.',
+    '',
+    'Дякую, що ви з нами! 🦅❤️',
+    '',
+    '👉 ' + CHANNEL_LINK
+  ].join('\n');
+}
+async function sharePass() {
+  if (!SHARE) return;
+  const k = kyivNow(), [h, m] = SHARE_SLOT.split(':').map(Number), t0 = h * 60 + (m || 0);
+  if (k.min < t0 || k.min >= t0 + 60) return;
+  const key = 'share ' + k.day;
+  if (state.donate.sent[key]) return;
+  state.donate.sent[key] = Date.now(); saveState();
+  console.log(`Поширення каналу: ${key}`);
+  const r = await sendText(shareText());
+  if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.donate.sent[key]; saveState(); }
+}
 async function donatePass() {
   if (!DONATE) return;
   const k = kyivNow();
@@ -680,6 +708,7 @@ for (;;) {
       await safe('стратегічна авіація', stratPass);
       await safe('наявність БпЛА', stockPass);
       await safe('підтримка', donatePass);
+      await safe('поширення каналу', sharePass);
       if (MIDNIGHT) await safe('нічний підсумок', midnightPass);
     }
     fails = 0;
