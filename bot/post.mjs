@@ -562,9 +562,9 @@ async function stockPass() {
 }
 
 // ── Підтримка проєкту: двічі на день (вдень і ввечері), окремим повідомленням ──
-// DONATE_SLOTS="10:30,20:30" (за Києвом), DONATE=0 вимикає, DONATE_CARD — номер картки
+// DONATE_SLOTS="10:30,22:00" (за Києвом), DONATE=0 вимикає, DONATE_CARD — номер картки
 const DONATE = process.env.DONATE !== '0';
-const DONATE_SLOTS = (process.env.DONATE_SLOTS || '10:30,20:30').split(',').map(x => x.trim()).filter(Boolean);
+const DONATE_SLOTS = (process.env.DONATE_SLOTS || '10:30,22:00').split(',').map(x => x.trim()).filter(Boolean);
 const DONATE_CARD = (process.env.DONATE_CARD || '4441111077546814').replace(/\s+/g, '');
 function donateText(evening) {
   const card = DONATE_CARD.replace(/(\d{4})(?=\d)/g, '$1 ');
