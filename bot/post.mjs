@@ -513,6 +513,7 @@ async function stratPass() {
     if (!live.length || !due('strat')) return;    // не термінове: піде в наступному оновленні
     kind = 'update';
   }
+  if (launched) { fresh.forEach(e => { state.strat.sent[e.key] = now; }); saveState(); return; }   // ТИМЧАСОВО: сценарій із «пуском» — не шлемо взагалі
   if (!live.length && kind !== 'rtb') { fresh.forEach(e => { state.strat.sent[e.key] = now; }); saveState(); return; }
   const html = await page.evaluate(k => StratSim.reportHtml(k), kind);
   console.log(`Стратегічна авіація: ${kind}, груп ${st.groups.length}, нових подій ${fresh.length}`);
