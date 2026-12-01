@@ -504,6 +504,8 @@ async function stratPass() {
   let kind = null;
   fresh.forEach(e => {
     let k = e.k;
+    // ТИМЧАСОВО: пуск/маневр/підліт ракет — не шлемо (хибні «пуски» 01.12); лише виліт і оновлення
+    if (k === 'launch' || k === 'maneuver' || k === 'etaBorder') { state.strat.sent[e.key] = now; return; }
     if (k === 'etaBorder') k = launched ? 'launch' : null;      // «підліт КР до кордону» без пуску зі стратегів — не наша тема (напр. Калібри)
     if (k && STRAT_URGENT[k] && (!kind || STRAT_URGENT[k] > STRAT_URGENT[kind])) kind = k;
   });
