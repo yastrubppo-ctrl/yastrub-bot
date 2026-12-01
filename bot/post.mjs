@@ -67,7 +67,8 @@ state.strat.v = 2;     // розпізнані новини про страте�
 state.stock = state.stock || { sent: {} };   // наявність БпЛА на пускових майданчиках: які снапшоти вже надіслано
 state.sched = state.sched || {};   // коли востаннє слали кожен тип: ballistic / launch / missile / situation
 state.boom = state.boom || { sent: {}, last: 0 };   // вибухи з новин: місто → коли востаннє публікували
-state.appr = state.appr || {};   // «Підліт до міст»: «ціль|місто» → коли повідомили
+state.appr = state.appr || {};
+state.donate = state.donate || { sent: {} };   // повідомлення про підтримку: які слоти вже надіслано   // «Підліт до міст»: «ціль|місто» → коли повідомили
 function saveState() {
   const now = Date.now();
   for (const k of Object.keys(state.kab)) if (now - state.kab[k] > 24 * 3600000) delete state.kab[k];
@@ -77,6 +78,7 @@ function saveState() {
   for (const k of Object.keys(state.stock.sent)) if (now - state.stock.sent[k] > 3 * 864e5) delete state.stock.sent[k];
   for (const k of Object.keys(state.boom.sent)) if (now - state.boom.sent[k] > 24 * 3600000) delete state.boom.sent[k];
   for (const k of Object.keys(state.appr)) if (now - state.appr[k] > 6 * 3600000) delete state.appr[k];
+  for (const k of Object.keys(state.donate.sent)) if (now - state.donate.sent[k] > 3 * 864e5) delete state.donate.sent[k];
   fs.mkdirSync(new URL('../state/', import.meta.url), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 }
@@ -559,6 +561,39 @@ async function stockPass() {
   if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.stock.sent[key]; saveState(); }
 }
 
+// ── Підтримка проєкту: двічі на день (вдень і ввечері), окремим повідомленням ──
+// DONATE_SLOTS="10:30,20:30" (за Києвом), DONATE=0 вимикає, DONATE_CARD — номер картки
+const DONATE = process.env.DONATE !== '0';
+const DONATE_SLOTS = (process.env.DONATE_SLOTS || '10:30,20:30').split(',').map(x => x.trim()).filter(Boolean);
+const DONATE_CARD = (process.env.DONATE_CARD || '4441111077546814').replace(/\s+/g, '');
+function donateText(evening) {
+  const card = DONATE_CARD.replace(/(\d{4})(?=\d)/g, '$1 ');
+  return [
+    evening ? '🌙 Цілу ніч без перерви інформуватиму вас про ситуацію в небі та продовжуватиму розвивати карту «Яструб Моніторить».'
+            : '☀️ Увесь день без перерви інформую вас про ситуацію в небі та розвиваю карту «Яструб Моніторить».',
+    '',
+    'Буду щиро вдячний за будь-яку підтримку — поширення каналу чи донат. Кожен внесок допомагає розвивати проєкт, покращувати карту й додавати нові можливості.',
+    '',
+    'Дякую кожному, хто з нами! ❤️',
+    '',
+    '💳 <b>Картка для підтримки</b> (натисніть, щоб скопіювати):',
+    '<code>' + card + '</code>'
+  ].join('\n');
+}
+async function donatePass() {
+  if (!DONATE) return;
+  const k = kyivNow();
+  const slot = DONATE_SLOTS.find(sl => { const [h, m] = sl.split(':').map(Number), t = h * 60 + (m || 0); return k.min >= t && k.min < t + 60; });
+  if (!slot) return;
+  const key = k.day + ' ' + slot;
+  if (state.donate.sent[key]) return;
+  state.donate.sent[key] = Date.now(); saveState();
+  const evening = +slot.split(':')[0] >= 17 || +slot.split(':')[0] < 5;
+  console.log(`Підтримка: ${key}`);
+  const r = await sendText(donateText(evening) + (footerHtml ? '\n\n' + footerHtml : ''));
+  if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.donate.sent[key]; saveState(); }
+}
+
 // ── Попередження «протягом 48 год» (райони, населені пункти, ймовірні цілі) — одразу, один раз на попередження ──
 async function warnPass() {
   const list = await page.evaluate(() => (window.StockWatch && StockWatch.warnPending ? StockWatch.warnPending() : []));
@@ -644,6 +679,7 @@ for (;;) {
       await safe('вибухи', boomPass);
       await safe('стратегічна авіація', stratPass);
       await safe('наявність БпЛА', stockPass);
+      await safe('підтримка', donatePass);
       if (MIDNIGHT) await safe('нічний підсумок', midnightPass);
     }
     fails = 0;
