@@ -622,6 +622,18 @@ async function donatePass() {
   if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.donate.sent[key]; saveState(); }
 }
 
+// ── Разове повідомлення від адміна: state/announce.json { "id": "…", "html": "…" } — надсилається один раз ──
+async function announcePass() {
+  let a; try { a = JSON.parse(fs.readFileSync(new URL('../state/announce.json', import.meta.url), 'utf8')); } catch (e) { return; }
+  if (!a || !a.id || !a.html) return;
+  state.announce = state.announce || {};
+  if (state.announce[a.id]) return;
+  state.announce[a.id] = Date.now(); saveState();
+  console.log(`Оголошення: ${a.id}`);
+  const r = await sendText(a.html + (footerHtml ? '\n\n' + footerHtml : ''));
+  if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.announce[a.id]; saveState(); }
+}
+
 // ── Попередження «протягом 48 год» (райони, населені пункти, ймовірні цілі) — одразу, один раз на попередження ──
 async function warnPass() {
   const list = await page.evaluate(() => (window.StockWatch && StockWatch.warnPending ? StockWatch.warnPending() : []));
@@ -705,6 +717,7 @@ for (;;) {
       await safe('КАБ', kabPass);
       await safe('підліт до міст', approachPass);
       await safe('вибухи', boomPass);
+      await safe('оголошення', announcePass);
       await safe('стратегічна авіація', stratPass);
       await safe('наявність БпЛА', stockPass);
       await safe('підтримка', donatePass);
