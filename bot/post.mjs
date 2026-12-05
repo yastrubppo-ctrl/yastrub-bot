@@ -1,3 +1,4 @@
+import { archivePass } from './archive.mjs';
 import { chromium } from 'playwright';
 import fs from 'node:fs';
 import { pickNewEvents, formatEvents, toMapTriggers } from './launches.mjs';
@@ -696,6 +697,15 @@ async function midnightPass() {
   if (ok) { state.heat = { ...(state.heat || {}), lastDay: d.day, sentAt: Date.now(), rows: prep ? prep.rows : 0 }; saveState(); }
 }
 
+// ══ АРХІВ ПОВІДОМЛЕНЬ (state/news/*.jsonl) — раз на 4 хв ══
+let lastArch = 0;
+async function archiveRun() {
+  if (Date.now() - lastArch < 4 * 60000) return; lastArch = Date.now();
+  const dn = await page.evaluate(() => (window._dimapNewsHistory || window._dimapNews || []).slice(0, 400).map(n => ({ id: n.id, channel: n.channel, channelTitle: n.channelTitle, date: n.date, textPlain: n.textPlain, text: n.textPlain ? '' : n.text, url: n.url, notificationTypes: n.notificationTypes }))).catch(() => []);
+  const r = await archivePass(dn);
+  console.log(`🗄 архів: +${r.added} повідомлень (канали ${r.channels}/${r.of})`);
+}
+
 // ══ ГОЛОВНИЙ ЦИКЛ ══
 // Перша передача новин — одразу (без очікування карти). Далі кожні POLL_SEC секунд: новини (балістика/пуски/доставка), ракети, загальна ситуація, КАБ.
 // RUN_SEC=0 — один прохід (після очікування карти) і вихід; RUN_SEC>0 — безперервна робота, у GitHub Actions ставимо ~20000 (5 год 40 хв).
@@ -719,6 +729,7 @@ for (;;) {
       await safe('вибухи', boomPass);
       await safe('оголошення', announcePass);
       await safe('стратегічна авіація', stratPass);
+      await safe('архів повідомлень', archiveRun);
       await safe('наявність БпЛА', stockPass);
       await safe('підтримка', donatePass);
       await safe('поширення каналу', sharePass);
