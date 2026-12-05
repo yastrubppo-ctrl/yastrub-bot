@@ -510,8 +510,14 @@ async function stratPass() {
     if (k === 'etaBorder') k = launched ? 'launch' : null;      // «підліт КР до кордону» без пуску зі стратегів — не наша тема (напр. Калібри)
     if (k && STRAT_URGENT[k] && (!kind || STRAT_URGENT[k] > STRAT_URGENT[kind])) kind = k;
   });
+  // повернення — лише ДВА пости: «повертаються» і «сіли» (раніше кожне повідомлення каналу про повернення + оновлення кожні 10 хв)
+  if (kind === 'rtb') {
+    const sig = await page.evaluate(() => { try { return StratSim.state.groups.filter(g => g.state === 'rtb').map(g => g.title + ':' + (g.planes.length && g.planes.every(p => p.landed) ? 'land' : 'ret')).join(';'); } catch (e) { return ''; } });
+    if (!sig || state.strat.rtbSig === sig) { kind = null; fresh.forEach(e => { if (e.k === 'rtb') state.strat.sent[e.key] = now; }); saveState(); }
+    else { state.strat.rtbSig = sig; saveState(); }
+  }
   if (!kind) {
-    if (!live.length || !due('strat')) return;    // не термінове: піде в наступному оновленні
+    if (!live.length || live.every(g => g.state === 'rtb') || !due('strat')) return;    // не термінове: піде в наступному оновленні; під час повернення — без оновлень
     kind = 'update';
   }
   if (!live.length && kind !== 'rtb') { fresh.forEach(e => { state.strat.sent[e.key] = now; }); saveState(); return; }
