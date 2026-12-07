@@ -111,6 +111,8 @@ if (VERCEL_BYPASS) {                       // ключ Vercel — ТІЛЬКИ �
 
 await page.addInitScript(() => { try { localStorage.setItem('deepstateOccupiedVisible', '1'); } catch (e) {} });
 // синхронізація: бот працює цілодобово і відправляє журнали (пуски, стратеги, вибухи) на сервер — їх бачать усі пристрої
+// ключ для зведення ТГ: без нього сайт ховає функції __tgBuild/__tgApproach/__tgPlaneAlerts (щоб чужі боти не копіювали текст)
+if (process.env.YS_TG_KEY) await page.addInitScript(k => { try { localStorage.setItem('yastrub_tg_key', k); } catch (e) {} }, process.env.YS_TG_KEY);
 if (process.env.SYNC_KEY) await page.addInitScript(k => { try { localStorage.setItem('yastrub_sync_key', k); } catch (e) {} }, process.env.SYNC_KEY);
 // стратегічна авіація: повертаємо сайту новини про стратегів з минулих запусків — він сам перемотає сценарій до «зараз»
 await page.addInitScript(msgs => {

@@ -20,6 +20,7 @@ jobs:
       TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
       SITE_URL: ${{ secrets.SITE_URL }}
       VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
+      YS_TG_KEY: ${{ secrets.SYNC_KEY }}   # ключ адміна: без нього сайт не відкриває боту функції зведення для ТГ (лише для цього, синхронізацію не вмикає)
       # необов'язкові налаштування (значення за замовчуванням уже в post.mjs):
       # NEWS_SEND: '0'
       # NEWS_MAX_AGE_MIN: '20'
