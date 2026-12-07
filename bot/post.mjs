@@ -122,6 +122,8 @@ await page.addInitScript(msgs => {
   } catch (e) {}
 }, state.strat.msgs);
 
+// адмін-сесія (cookie ysadm): без неї сайт, поки закритий для відвідувачів, віддає лише сторінку «технічні роботи»
+if (process.env.YS_TG_KEY) { try { const r = await page.request.post(siteOrigin + '/api/adm', { headers: { 'x-sync-key': process.env.YS_TG_KEY, referer: siteOrigin + '/' } }); console.log('адмін-сесія:', r.status()); } catch (e) { console.log('адмін-сесія: помилка', e && e.message); } }
 const resp = await page.goto(SITE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
 console.log('HTTP статус сайту:', resp && resp.status(), '| Заголовок:', await page.title());
 const hooksReady = () => page.waitForFunction(() => typeof window.__tgBuild === 'function' && typeof window.__tgPlaneAlerts === 'function', null, { timeout: HOOKS_TIMEOUT_MS });
