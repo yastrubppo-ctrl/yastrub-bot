@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 400" width="200" height="400">
+  <defs>
+    <linearGradient id="kb" x1="0" x2="1">
+      <stop offset="0" stop-color="#ff2d95"/>
+      <stop offset=".3" stop-color="#ffa3d4"/>
+      <stop offset=".6" stop-color="#ff6cb8"/>
+      <stop offset="1" stop-color="#c2006b"/>
+    </linearGradient>
+    <linearGradient id="kw" x1="0" x2="0" y1="0" y2="1">
+      <stop offset="0" stop-color="#ffd3ec"/>
+      <stop offset="1" stop-color="#ff8fcf"/>
+    </linearGradient>
+    <linearGradient id="kt" x1="0" x2="1">
+      <stop offset="0" stop-color="#7a0045"/>
+      <stop offset=".45" stop-color="#d4157a"/>
+      <stop offset="1" stop-color="#5e0035"/>
+    </linearGradient>
+    <clipPath id="kc"><path d="M100 12C120 26 132 56 133 96V284L124 310H76L67 284V96C68 56 80 26 100 12Z"/></clipPath>
+  </defs>
+  <g stroke="#2b0018" stroke-width="6" stroke-linejoin="round">
+    <!-- хвостові рулі УМПК -->
+    <path d="M78 296L30 344V364L80 342Z" fill="url(#kw)"/>
+    <path d="M122 296L170 344V364L120 342Z" fill="url(#kw)"/>
+    <!-- розкладні крила УМПК -->
+    <path d="M70 142L5 164V184L70 170Z" fill="url(#kw)"/>
+    <path d="M130 142L195 164V184L130 170Z" fill="url(#kw)"/>
+    <!-- хвостовий блок УМПК -->
+    <path d="M78 296H122L117 354L108 368H92L83 354Z" fill="url(#kt)"/>
+    <!-- корпус бомби -->
+    <path d="M100 12C120 26 132 56 133 96V284L124 310H76L67 284V96C68 56 80 26 100 12Z" fill="url(#kb)"/>
+  </g>
+  <g clip-path="url(#kc)">
+    <rect x="55" y="96" width="90" height="13" fill="#b0005e"/>
+    <rect x="55" y="134" width="90" height="8" fill="#8a0050"/>
+    <rect x="55" y="170" width="90" height="8" fill="#8a0050"/>
+    <rect x="92" y="124" width="16" height="70" rx="6" fill="#ff4fa8" stroke="#2b0018" stroke-width="3"/>
+    <path d="M60 232H140M60 266H140" stroke="#8a0050" stroke-width="3.5"/>
+    <path d="M82 54C77 110 77 220 81 280" stroke="#fff0f8" stroke-width="6" stroke-linecap="round" opacity=".55" fill="none"/>
+  </g>
+  <path d="M93 20L100 4L107 20Z" fill="#8a0050" stroke="#2b0018" stroke-width="3.5" stroke-linejoin="round"/>
+  <path d="M100 12C120 26 132 56 133 96V284L124 310H76L67 284V96C68 56 80 26 100 12Z" fill="none" stroke="#2b0018" stroke-width="6" stroke-linejoin="round"/>
+</svg>

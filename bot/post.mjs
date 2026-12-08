@@ -315,9 +315,16 @@ const LEGEND_ROWS = [
   { ic: ['su34', 'su35', 'su57'],         t: 'Тактична авіація',    s: '',                m: 'Су-34 / Су-35 / Су-57' },
   { ic: ['tu95', 'tu160', 'tu22m3'],      t: 'Стратегічна авіація', s: '',                m: 'Ту-95 / Ту-160 / Ту-22М3' },
 ];
+// Іконки легенди лежать у боті (bot/legend/) і йдуть у сторінку як data:-URI: на сайті картинки після збірки мають випадкові назви
+// і напряму не відкриваються, тож «img/x.svg» там уже не знайдеться
+const LEGEND_IMG = {};
+for (const f of fs.readdirSync(new URL('./legend/', import.meta.url))) {
+  const m = f.match(/^(.+)\.(svg|png)$/); if (!m) continue;
+  LEGEND_IMG[m[1]] = 'data:image/' + (m[2] === 'svg' ? 'svg+xml' : 'png') + ';base64,' + fs.readFileSync(new URL('./legend/' + f, import.meta.url)).toString('base64');
+}
 const LEGEND_TITLE = 'Рух повітряних цілей над територією України';
 const LEGEND_NOTE = 'Мапа ґрунтується на інформації з відкритих джерел та не містить військову таємницю. Уся інформація, що зображена на мапі, є у відкритому доступі.';
-const legendInfo = await safe('легенда', () => page.evaluate(async ({ rows, title, note }) => {
+const legendInfo = await safe('легенда', () => page.evaluate(async ({ rows, title, note, imgs: IMG }) => {
   const old = document.getElementById('tg-legend'); if (old) old.remove();
   const host = document.getElementById('map'); if (!host) return { ok: false, why: 'нема #map' };
   const FF = "Inter,system-ui,-apple-system,'Segoe UI',Arial,sans-serif";
@@ -329,7 +336,7 @@ const legendInfo = await safe('легенда', () => page.evaluate(async ({ row
   rows.forEach(r => {
     h += '<div style="display:flex;align-items:center;gap:8px;margin:0 0 5px">' +
          '<div style="display:flex;align-items:center;gap:2px;width:78px;flex:0 0 78px">' +
-         r.ic.map(k => '<img data-leg="1" src="img/' + k + '.svg" style="width:22px;height:22px;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.8))">').join('') + '</div>' +
+         r.ic.map(k => '<img data-leg="1" src="' + (IMG[k] || '') + '" style="width:22px;height:22px;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.8))">').join('') + '</div>' +
          '<div style="font:600 10px/1.2 ' + FF + '">' + r.t + (r.s ? ' <span style="color:rgba(255,255,255,.6);font-weight:500">' + r.s + '</span>' : '') +
          '<div style="font:500 9px/1.2 ' + FF + ';color:rgba(255,255,255,.7)">' + r.m + '</div></div></div>';
   });
@@ -338,7 +345,7 @@ const legendInfo = await safe('легенда', () => page.evaluate(async ({ row
        '<div style="display:flex;align-items:center;gap:8px">' +
        '<div style="width:78px;flex:0 0 78px;display:flex;align-items:center;padding-left:3px">' +
        '<div style="position:relative;width:36px;height:36px;display:flex;align-items:center;justify-content:center">' +
-       '<div style="width:24px;height:24px;box-sizing:border-box;background:#1e90ff;border:2px solid #fff;border-radius:5px;display:flex;align-items:center;justify-content:center"><img data-leg="1" src="img/bpl.png" style="width:70%;height:70%;object-fit:contain"></div>' +
+       '<div style="width:24px;height:24px;box-sizing:border-box;background:#1e90ff;border:2px solid #fff;border-radius:5px;display:flex;align-items:center;justify-content:center"><img data-leg="1" src="' + (IMG.bpl || '') + '" style="width:70%;height:70%;object-fit:contain"></div>' +
        '<div style="position:absolute;inset:0;box-sizing:border-box;border:3px solid #ff1a1a;border-radius:9px;box-shadow:0 0 8px 3px rgba(255,26,26,.85)"></div></div></div>' +
        '<div style="font:600 10px/1.2 ' + FF + '">Зафіксовано пуск<div style="font:500 9px/1.2 ' + FF + ';color:rgba(255,255,255,.7)">червона обводка навколо аеродрому, звідки стався пуск</div></div></div>';
   el.innerHTML = h;
@@ -350,7 +357,7 @@ const legendInfo = await safe('легенда', () => page.evaluate(async ({ row
   let bad = 0; imgs.forEach(im => { if (!(im.complete && im.naturalWidth > 0)) { bad++; im.style.display = 'none'; } });   // битий/відсутній файл — ховаємо, а не показуємо «зламану» іконку
   const bb = el.getBoundingClientRect();
   return { ok: true, icons: imgs.length, broken: bad, box: [Math.round(bb.left), Math.round(bb.top), Math.round(bb.width), Math.round(bb.height)] };
-}, { rows: LEGEND_ROWS, title: LEGEND_TITLE, note: LEGEND_NOTE }), null);
+}, { rows: LEGEND_ROWS, title: LEGEND_TITLE, note: LEGEND_NOTE, imgs: LEGEND_IMG }), null);
 console.log('Легенда:', legendInfo ? JSON.stringify(legendInfo) : '⚠️ НЕ вдалося побудувати');
   await page.waitForTimeout(500);
 }
