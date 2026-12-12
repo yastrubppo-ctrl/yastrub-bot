@@ -9,7 +9,7 @@ const { TG_BOT_TOKEN, TG_CHAT_ID, SITE_URL, VERCEL_BYPASS } = process.env;
 const SKIP_IF_EMPTY = process.env.SKIP_IF_EMPTY !== '0';
 const KAB_ALERTS = process.env.KAB_ALERTS !== '0';                       // KAB_ALERTS=0 вимикає попередження про літаки
 const KAB_COOLDOWN_MIN = Number(process.env.KAB_COOLDOWN_MIN || 60);
-const APPROACH_ALERTS = process.env.APPROACH_ALERTS !== '0';               // APPROACH_ALERTS=0 вимикає повідомлення «Підліт до міст»
+const APPROACH_ALERTS = process.env.APPROACH_ALERTS === '1';               // окремі «Підліт до міст» вимкнено: час до підльоту пишеться в дужках у зведенні
 const APPROACH_COOLDOWN_MIN = Number(process.env.APPROACH_COOLDOWN_MIN || 30);   // про ту саму ціль і місто — не частіше ніж раз на N хв
 const NEWS_SEND = process.env.NEWS_SEND !== '0';                          // за замовчуванням пуски шле ЦЕЙ бот (один бот на все). NEWS_SEND=0 — не слати, квадрати на карті все одно блимають
 const NEWS_LAUNCHES = process.env.NEWS_LAUNCHES !== '0';                 // NEWS_LAUNCHES=0 вимикає пуски БпЛА/балістики з новин
