@@ -60,7 +60,7 @@ const api = async (m, body) => {
 };
 // крок із класом терміновості: 'soft' — під «тишу в каналі», 'urgent' — одразу
 const softBlocked = () => Date.now() - (state.softLast || 0) < SOFT_GAP_MIN * 60000;
-const run = async (kind, label, fn) => { if (kind === 'soft' && softBlocked()) return; const k0 = sendKind; sendKind = kind; try { return await safe(label, fn); } finally { sendKind = k0; } };
+const run = async (kind, label, fn) => { if (kind === 'soft' && softBlocked()) return; if (globalThis.__wdTick) globalThis.__wdTick(); const k0 = sendKind; sendKind = kind; try { return await safe(label, fn); } finally { sendKind = k0; } };
 // виконує крок і не валить увесь запуск: помилка йде в анотацію ::warning::
 const safe = async (label, fn, dflt) => {
   try { return await fn(); } catch (e) { console.log(`::warning::${label}: ${String(e && e.message).split('\n')[0].slice(0, 400)}`); return dflt; }
@@ -840,8 +840,8 @@ const endAt = Date.now() + RUN_SEC * 1000;
 let lastReload = Date.now(), fails = 0;
 // сторож: якщо цикл не пройшов коло за WATCHDOG_MIN хв (завислий запит до сторінки чи Telegram) — зберігаємо стан і виходимо,
 // наступний запуск (cron кожні 5 хв) почне з нуля, а не мовчатиме до кінця 5-годинного запуску
-const WATCHDOG_MIN = Number(process.env.WATCHDOG_MIN || 6);
-let tick = Date.now();
+const WATCHDOG_MIN = Number(process.env.WATCHDOG_MIN || 12);   // рахується від початку кожного кроку (нічний підсумок з картинками — довгий)
+let tick = Date.now(); globalThis.__wdTick = () => { tick = Date.now(); };
 if (RUN_SEC) setInterval(() => {
   if (Date.now() - tick < WATCHDOG_MIN * 60000) return;
   console.log(`::error::Цикл завис на ${Math.round((Date.now() - tick) / 60000)} хв — зберігаю стан і завершую, наступний запуск почне заново`);
