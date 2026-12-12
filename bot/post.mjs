@@ -165,7 +165,9 @@ try {
 // Новини беремо ОДРАЗУ, не чекаючи WAIT_MS (він потрібен лише карті): так пуски балістики йдуть у канал за секунди після завантаження стрічки.
 const NEWS_WAIT_MS = Number(process.env.NEWS_WAIT_MS || 15000);           // скільки максимум чекати, поки сайт завантажить стрічку новин
 const NEWS_WATCH_SEC = Number(process.env.NEWS_WATCH_SEC || 0);          // >0: ще стільки секунд перевіряти нові повідомлення кожні 8 с (швидші пуски без частого cron)
-const footerHtml = await safe('__tgFooterHtml', () => page.evaluate(() => (typeof window.__tgFooterHtml === 'function' ? window.__tgFooterHtml() : '')), '');
+// підпис беремо з сайту і оновлюємо після кожного перезавантаження сторінки (інакше весь запуск ~5 год слав би старий підпис)
+const getFooter = () => safe('__tgFooterHtml', () => page.evaluate(() => (typeof window.__tgFooterHtml === 'function' ? window.__tgFooterHtml() : '')), '');
+let footerHtml = await getFooter();
 
 // ── розклад: чи пора слати цей тип ──
 const INTERVAL = { ballistic: BALLISTIC_MIN * 60000, ballisticLive: BALLISTIC_MIN * 60000, launch: LAUNCH_MIN * 60000, missile: MISSILE_MIN * 60000, situation: SITUATION_MIN * 60000, strat: STRAT_MIN * 60000 };
@@ -868,7 +870,7 @@ for (;;) {
   if (!RUN_SEC || Date.now() + POLL_SEC * 1000 >= endAt) break;
   if (Date.now() - lastReload > RELOAD_MIN * 60000) {            // профілактичне перезавантаження
     lastReload = Date.now();
-    await safe('reload', async () => { await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }); await hooksReady(); shotReady = false; });
+    await safe('reload', async () => { await page.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }); await hooksReady(); shotReady = false; const f = await getFooter(); if (f) footerHtml = f; });
   }
   await page.waitForTimeout(POLL_SEC * 1000);
 }
