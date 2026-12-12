@@ -236,13 +236,16 @@ async function approachPass() {
 // Підготовка карти (стилі, шар «Окуповано», шар тривог, кадр, легенда) робиться ОДИН раз; далі лише знімаємо.
 let shotReady = false;
 async function prepareShot() {
-  if (shotReady) return;
+  // сайт може сам перезавантажити сторінку (нова версія) — тоді стиль, що ховає панелі, зникає. Перевіряємо його наявність, а не прапорець.
+  const styled = await page.evaluate(() => !!document.getElementById('tg-shot-css')).catch(() => false);
+  if (shotReady && styled) return;
+  if (shotReady && !styled) console.log('⚠️ Сторінка перезавантажилась — заново ховаю панелі сайту перед знімком');
   shotReady = true;
-await page.addStyleTag({ content: `
+await page.evaluate(css => { const st = document.createElement('style'); st.id = 'tg-shot-css'; st.textContent = css; document.head.appendChild(st); }, `
   body > *:not(#map):not(.brand-badge):not(.clock-container):not(script):not(style) { display: none !important; }
   .leaflet-control-container { display: none !important; }
   #map { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; }
-` });
+`);
 // шар «Окуповано» має бути ввімкнений гарантовано
 let occOk = await safe('__tgEnsureOccupied', () => page.evaluate(() => (window.__tgEnsureOccupied ? window.__tgEnsureOccupied() : false)), false);
 if (!occOk) {                              // запасний шлях: клік по кнопці шару
@@ -368,11 +371,21 @@ const legendInfo = await safe('легенда', () => page.evaluate(async ({ row
 console.log('Легенда:', legendInfo ? JSON.stringify(legendInfo) : '⚠️ НЕ вдалося побудувати');
   await page.waitForTimeout(500);
 }
+// останній запобіжник перед КОЖНИМ знімком: панелі сайту (адмінка, меню) приховані. Якщо ні — ховаємо; не вийшло — знімок не робимо.
+async function shotGuard() {
+  const ok = () => page.evaluate(() => { if (!document.getElementById('tg-shot-css')) return false;
+    const vis = el => el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
+    return ![...document.body.children].some(el => el.id !== 'map' && !/^(SCRIPT|STYLE|LINK)$/.test(el.tagName) && !el.classList.contains('brand-badge') && !el.classList.contains('clock-container') && vis(el) && el.getBoundingClientRect().width > 40); }).catch(() => false);
+  if (await ok()) return;
+  shotReady = false; await prepareShot(); await page.waitForTimeout(800);
+  if (!(await ok())) throw new Error('панелі сайту не приховані — знімок скасовано');
+}
 async function takeShot() {
   await prepareShot();
   await safe('__launchTrigger', () => page.evaluate(t => (window.__launchTrigger ? window.__launchTrigger(t) : -1), mapTriggers), -1);
   await page.waitForTimeout(600);
   await waitMapIdle(5000);                       // тайли й шари домальовані — скрін без «дірок»
+  await shotGuard();
   return page.screenshot({ type: 'jpeg', quality: 85 });
 }
 // ── Підпис до фото: Telegram дозволяє лише 1024 видимі символи. Довгий текст СКОРОЧУЄМО, щоб карта й текст ішли ОДНИМ повідомленням ──
@@ -597,7 +610,7 @@ async function stratPass() {
   let shot2 = null;
   try {
     const ok = await page.evaluate(k => StratSim.frameView(k), kind);  // 2) політ стратегів
-    if (ok) { await page.waitForTimeout(500); await waitMapIdle(7000); shot2 = await page.screenshot({ type: 'jpeg', quality: 85 }); }
+    if (ok) { await page.waitForTimeout(500); await waitMapIdle(7000); await shotGuard(); shot2 = await page.screenshot({ type: 'jpeg', quality: 85 }); }
   } finally {
     await safe('кадр карти', frameUkraine);
     await waitMapIdle(5000);
@@ -759,6 +772,7 @@ async function midnightPass() {
   await waitMapIdle(6000);
   let ok = false;
   try {
+    await shotGuard();
     const shot = await page.screenshot({ type: 'jpeg', quality: 85 });
     ok = await sendReport(rep.html, shot);
   } finally {
