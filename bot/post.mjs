@@ -33,13 +33,34 @@ const POLL_SEC      = Number(process.env.POLL_SEC || 3);            // як ча
 const RELOAD_MIN    = Number(process.env.RELOAD_MIN || 30);         // перезавантажувати сторінку кожні N хв (проти витоків пам'яті у довгому запуску)
 if (!TG_BOT_TOKEN || !TG_CHAT_ID || !SITE_URL) { console.log('::error::Потрібні TG_BOT_TOKEN, TG_CHAT_ID, SITE_URL (secrets/env у workflow)'); process.exit(1); }
 
+// ── ТИША В КАНАЛІ: люди відписуються, коли повідомлення йдуть щохвилини. Нетермінові пости (підліт до міст, вибухи, ситуація,
+// ракети в повітрі, пуски БпЛА, наявність, підтримка) — не частіше ніж раз на SOFT_GAP_MIN хв і без звуку. Те, що не пройшло, не
+// позначається як надіслане — проходи самі зберуть його в наступне повідомлення (або воно застаріє). Балістика, стратеги, КАБ — одразу.
+const SOFT_GAP_MIN = Number(process.env.SOFT_GAP_MIN ?? 10);
+const MAP_URL = process.env.MAP_URL || 'https://www.yastrub.pp.ua/';
+const KB_DONATE = process.env.DONATE_JAR || 'https://send.monobank.ua/jar/2GroeDWi1Q';
+const KB = JSON.stringify({ inline_keyboard: [[{ text: '🗺 Карта', url: MAP_URL }, { text: '💛 Підтримати', url: KB_DONATE }]] });
+const CH_SEND = { sendMessage: 1, sendPhoto: 1, sendMediaGroup: 1 };
+let sendKind = 'urgent';
 const api = async (m, body) => {
+  const first = CH_SEND[m] && body instanceof FormData && String(body.get('chat_id')) === String(TG_CHAT_ID) && !body.has('reply_to_message_id');
+  const soft = first && sendKind === 'soft';
+  if (soft) {
+    if (Date.now() - (state.softLast || 0) < SOFT_GAP_MIN * 60000) return { ok: false, description: 'throttled: тиша в каналі' };
+    body.set('disable_notification', 'true');
+  }
+  if (first && m !== 'sendMediaGroup' && !body.has('reply_markup')) body.set('reply_markup', KB);   // під кожним постом — «Карта» і «Підтримати»
   try {
     const r = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/${m}`, { method: 'POST', body });
     const t = await r.text();
-    try { return JSON.parse(t); } catch { return { ok: false, description: `HTTP ${r.status}: ${t.slice(0, 200)}` }; }
+    let j; try { j = JSON.parse(t); } catch { return { ok: false, description: `HTTP ${r.status}: ${t.slice(0, 200)}` }; }
+    if (soft && j && j.ok) state.softLast = Date.now();
+    return j;
   } catch (e) { return { ok: false, description: 'fetch: ' + (e && e.message) }; }
 };
+// крок із класом терміновості: 'soft' — під «тишу в каналі», 'urgent' — одразу
+const softBlocked = () => Date.now() - (state.softLast || 0) < SOFT_GAP_MIN * 60000;
+const run = async (kind, label, fn) => { if (kind === 'soft' && softBlocked()) return; const k0 = sendKind; sendKind = kind; try { return await safe(label, fn); } finally { sendKind = k0; } };
 // виконує крок і не валить увесь запуск: помилка йде в анотацію ::warning::
 const safe = async (label, fn, dflt) => {
   try { return await fn(); } catch (e) { console.log(`::warning::${label}: ${String(e && e.message).split('\n')[0].slice(0, 400)}`); return dflt; }
@@ -184,8 +205,9 @@ async function newsPass(label) {
     ['launch', 'БпЛА/доставка', pick.events.filter(e => e.kind !== 'ballistic')],
   ];
   for (const [key, name, evs] of channels) {
-    if (!evs.length || !due(key)) continue;
-    const res = await sendText(formatEvents(evs, footerHtml));
+    if (!evs.length || !due(key) || (key !== 'ballistic' && softBlocked())) continue;
+    const k0 = sendKind; sendKind = key === 'ballistic' ? 'urgent' : 'soft';
+    let res; try { res = await sendText(formatEvents(evs, footerHtml)); } finally { sendKind = k0; }
     console.log(`Пуски з новин (${name}):`, JSON.stringify(res).slice(0, 200));
     if (res.ok) { evs.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); mark(key); }
     else console.log(`::warning::Новини (${name}) не надіслано: ${res.description}`);
@@ -818,23 +840,23 @@ console.log(`Старт: балістика ${BALLISTIC_MIN} хв, пуски Б
 for (;;) {
   try {
     if (NEWS_LAUNCHES) await newsPass();
-    if (Date.now() < mapReadyAt) await safe('ракети Яструба', ballSimPass);
+    if (Date.now() < mapReadyAt) await run('urgent', 'ракети Яструба', ballSimPass);
     if (!RUN_SEC && Date.now() < mapReadyAt) await page.waitForTimeout(mapReadyAt - Date.now());
     if (Date.now() >= mapReadyAt) {
-      await safe('ракети Яструба', ballSimPass);
-      await safe('балістика', ballisticLivePass);
-      await safe('ракети', () => summaryPass('missile', 'missile', 'Ракети'));
-      await safe('ситуація', () => summaryPass('situation', 'drone', 'Ситуація БпЛА'));
-      await safe('КАБ', kabPass);
-      await safe('підліт до міст', approachPass);
-      await safe('вибухи', boomPass);
-      await safe('оголошення', announcePass);
-      await safe('стратегічна авіація', stratPass);
+      await run('urgent', 'ракети Яструба', ballSimPass);
+      await run('urgent', 'балістика', ballisticLivePass);
+      await run('soft', 'ракети', () => summaryPass('missile', 'missile', 'Ракети'));
+      await run('soft', 'ситуація', () => summaryPass('situation', 'drone', 'Ситуація БпЛА'));
+      await run('urgent', 'КАБ', kabPass);
+      await run('soft', 'підліт до міст', approachPass);
+      await run('soft', 'вибухи', boomPass);
+      await run('urgent', 'оголошення', announcePass);
+      await run('urgent', 'стратегічна авіація', stratPass);
       await safe('архів повідомлень', archiveRun);
-      await safe('наявність БпЛА', stockPass);
-      await safe('підтримка', donatePass);
-      await safe('поширення каналу', sharePass);
-      if (MIDNIGHT) await safe('нічний підсумок', midnightPass);
+      await run('soft', 'наявність БпЛА', stockPass);
+      await run('soft', 'підтримка', donatePass);
+      await run('soft', 'поширення каналу', sharePass);
+      if (MIDNIGHT) await run('urgent', 'нічний підсумок', midnightPass);
     }
     fails = 0;
   } catch (e) {
