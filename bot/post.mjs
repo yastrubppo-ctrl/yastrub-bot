@@ -51,7 +51,7 @@ const api = async (m, body) => {
   }
   if (first && m !== 'sendMediaGroup' && !body.has('reply_markup')) body.set('reply_markup', KB);   // під кожним постом — «Карта» і «Підтримати»
   try {
-    const r = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/${m}`, { method: 'POST', body });
+    const r = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/${m}`, { method: 'POST', body, signal: AbortSignal.timeout(60000) });   // без тайм-ауту завислий запит зупиняв бота на години
     const t = await r.text();
     let j; try { j = JSON.parse(t); } catch { return { ok: false, description: `HTTP ${r.status}: ${t.slice(0, 200)}` }; }
     if (soft && j && j.ok) state.softLast = Date.now();
@@ -838,8 +838,19 @@ function pushState() {
 }
 const endAt = Date.now() + RUN_SEC * 1000;
 let lastReload = Date.now(), fails = 0;
+// сторож: якщо цикл не пройшов коло за WATCHDOG_MIN хв (завислий запит до сторінки чи Telegram) — зберігаємо стан і виходимо,
+// наступний запуск (cron кожні 5 хв) почне з нуля, а не мовчатиме до кінця 5-годинного запуску
+const WATCHDOG_MIN = Number(process.env.WATCHDOG_MIN || 6);
+let tick = Date.now();
+if (RUN_SEC) setInterval(() => {
+  if (Date.now() - tick < WATCHDOG_MIN * 60000) return;
+  console.log(`::error::Цикл завис на ${Math.round((Date.now() - tick) / 60000)} хв — зберігаю стан і завершую, наступний запуск почне заново`);
+  try { pushState(); } catch (e) {}
+  process.exit(1);
+}, 30000).unref();
 console.log(`Старт: балістика ${BALLISTIC_MIN} хв, пуски БпЛА ${LAUNCH_MIN} хв, ракети ${MISSILE_MIN} хв, ситуація ${SITUATION_MIN} хв; працюю ${RUN_SEC || 0} с; допуск розкладу ${Math.round(SLACK_MS / 1000)} с`);
 for (;;) {
+  tick = Date.now();
   try {
     if (NEWS_LAUNCHES) await newsPass();
     if (Date.now() < mapReadyAt) await run('urgent', 'ракети Яструба', ballSimPass);
