@@ -109,7 +109,7 @@ ok('«Ракета з Таганрогу курсом на Запоріжжя» 
 ok('«з Воронезької області» → Воронеж', () => assert.equal(one2('Пуск балістичної ракети з Воронезької області'), 'ballistic/launch@voronezh'));
 ok('«Угроза баллистики с севера! Брянск» → регіон з окремого рядка', () => assert.equal(one2('Угроза баллистики с севера! Брянск'), 'ballistic/threat@bryansk'));
 ok('«Загроза балістики знята» → нічого', () => assert.equal(one2('Загроза балістики знята'), ''));
-ok('«Іскандер-К з Курщини» → пуск ракет з Курщини', () => { assert.equal(one2('Іскандер-К з Курщини на Суми'), 'ballistic/launch@kursk'); assert.ok(formatEvents(mergeEvents(parseNews('Іскандер-К з Курщини на Суми')), '').startsWith('🚀🔴 Пуски ракет Іскандер-К')); });
+ok('«Іскандер-К з Курщини» → пуск ракет з Курщини', () => { assert.equal(one2('Іскандер-К з Курщини на Суми'), 'ballistic/launch@kursk'); assert.ok(formatEvents(mergeEvents(parseNews('Іскандер-К з Курщини на Суми')), '').startsWith('🔴 <b>Пуск Іскандер-К</b>')); });
 ok('«Ще група з Приморська-Ахтарська» → БпЛА', () => assert.equal(one2('Ще група з Приморська-Ахтарська'), 'drone/launch@akhtarsk'));
 ok('«10+ шахедів» → 10', () => assert.equal(mergeEvents(parseNews('Пуски БпЛА з Курщини 10+ шахедів'))[0].normal, 10));
 ok('«Ворог готує пуски» → можливі', () => assert.equal(mergeEvents(parseNews('Ворог готує пуски шахедів з Ахтарська'))[0].possible, true));

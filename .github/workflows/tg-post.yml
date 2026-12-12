@@ -14,7 +14,7 @@ concurrency:
 jobs:
   post:
     runs-on: ubuntu-24.04    # замість ubuntu-latest (той перейшов на Ubuntu 26, де apt зависав)
-    timeout-minutes: 8
+    timeout-minutes: 355      # працює безперервно ~5 год 40 хв (RUN_SEC), далі cron-job.org запускає наступний
     env:
       TG_BOT_TOKEN: ${{ secrets.TG_BOT_TOKEN }}
       TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
@@ -22,6 +22,10 @@ jobs:
       VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
       YS_TG_KEY: ${{ secrets.SYNC_KEY }}   # ключ адміна: без нього сайт не відкриває боту функції зведення для ТГ (лише для цього, синхронізацію не вмикає)
       SYNC_KEY: ${{ secrets.SYNC_KEY }}    # той самий ключ: бот записує спільний журнал (пуски, вибухи) — відвідувачам запис закрито
+      RUN_SEC: '20400'          # безперервно 5 год 40 хв: балістика й пуски йдуть за секунди, а не раз на 5 хв
+      POLL_SEC: '3'             # перевірка кожні 3 с
+      STATE_PUSH_MIN: '5'       # стан і архів новин — у репозиторій кожні 5 хв
+      SITUATION_MIN: '15'       # загальна ситуація по БпЛА — раз на 15 хв (менше тексту)
       # необов'язкові налаштування (значення за замовчуванням уже в post.mjs):
       # NEWS_SEND: '0'
       # NEWS_MAX_AGE_MIN: '20'
@@ -62,6 +66,11 @@ jobs:
             sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 update || true
             npx --prefix bot playwright install-deps chromium
           fi
+
+      - name: Git identity (стан комітиться під час роботи)
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Post to Telegram
         run: node bot/post.mjs

@@ -6,8 +6,7 @@
 name: yastrub-bot
 
 on:
-  schedule:
-    - cron: '*/5 * * * *'
+  # розклад вимкнено: усе робить tg-post.yml (безперервний режим); цей файл лишився як запасний ручний запуск
   workflow_dispatch:
 
 # не скасовуємо запуск, що працює; один новий чекає в черзі (старіші очікуючі замінюються)
@@ -41,7 +40,7 @@ jobs:
           LAUNCH_MIN: '5'
           MISSILE_MIN: '5'
           SITUATION_MIN: '10'
-        run: node scripts/post.mjs
+        run: node bot/post.mjs
       - name: Зберегти стан (щоб наступний запуск не дублював повідомлення)
         if: always()
         run: |

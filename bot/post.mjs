@@ -1,6 +1,7 @@
 import { archivePass } from './archive.mjs';
 import { chromium } from 'playwright';
 import fs from 'node:fs';
+import { execSync } from 'node:child_process';
 import { pickNewEvents, formatEvents, toMapTriggers } from './launches.mjs';
 import { heatmapDue } from './heatmap.mjs';
 
@@ -69,6 +70,7 @@ state.stock = state.stock || { sent: {} };   // наявність БпЛА на
 state.sched = state.sched || {};   // коли востаннє слали кожен тип: ballistic / launch / missile / situation
 state.boom = state.boom || { sent: {}, last: 0 };   // вибухи з новин: місто → коли востаннє публікували
 state.appr = state.appr || {};
+state.bsim = state.bsim || { sent: {}, tg: {}, last: 0 };   // балістика з карти (BallSim): які ракети вже оголошено і куди летіли
 state.donate = state.donate || { sent: {} };   // повідомлення про підтримку: які слоти вже надіслано   // «Підліт до міст»: «ціль|місто» → коли повідомили
 function saveState() {
   const now = Date.now();
@@ -80,6 +82,7 @@ function saveState() {
   for (const k of Object.keys(state.boom.sent)) if (now - state.boom.sent[k] > 24 * 3600000) delete state.boom.sent[k];
   for (const k of Object.keys(state.appr)) if (now - state.appr[k] > 6 * 3600000) delete state.appr[k];
   for (const k of Object.keys(state.donate.sent)) if (now - state.donate.sent[k] > 3 * 864e5) delete state.donate.sent[k];
+  for (const k of Object.keys(state.bsim.sent)) if (now - state.bsim.sent[k] > 6 * 3600000) { delete state.bsim.sent[k]; delete state.bsim.tg[k]; }
   fs.mkdirSync(new URL('../state/', import.meta.url), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 }
@@ -172,6 +175,10 @@ async function newsPass(label) {
   if (pick.active && pick.active.length) mapTriggers = toMapTriggers(pick.active, { threatToo: BALLISTIC_THREAT_BLINK });
   if (pick.events.length || label) console.log(`${label || 'Новини'}: ${pick.stats.total} у стрічці, свіжих ${pick.stats.fresh}, без дати ${pick.stats.noDate}; подій: ${pick.stats.parsed}; до публікації: ${pick.events.length}`);
   if (!NEWS_SEND || !pick.events.length) return pick.events.length;
+  const bt = BSIM ? await bsimTargets() : [];
+  const covered = e => e.kind === 'ballistic' && e.status === 'launch' && (e.targets || []).length && e.targets.every(t => bt.some(n => String(n).toLowerCase().slice(0, 5) === String(t).toLowerCase().slice(0, 5)));
+  pick.events.filter(covered).forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; });
+  pick.events = pick.events.filter(e => !covered(e));
   const channels = [
     ['ballistic', 'балістика', pick.events.filter(e => e.kind === 'ballistic')],
     ['launch', 'БпЛА/доставка', pick.events.filter(e => e.kind !== 'ballistic')],
@@ -441,6 +448,58 @@ async function sendReport(text, shotBuf) {
   return ok;
 }
 
+// ── РАКЕТИ ЯСТРУБА (BallSim, рахує сервер з новин): балістика, Х-22/32, Кинджал… — ОДРАЗУ, коротко, без скріна ──
+// Нова ракета → «🔴 Балістика → Київ · 2 ракети з Брянщини · ~3 хв». Ті самі ракети змінили ціль («далі на Ніжин») → «↪️ далі → Ніжин».
+// Нові, що з'явились протягом BALLISTIC_MIN після попереднього повідомлення, — одним наступним повідомленням.
+const BSIM = process.env.BSIM !== '0';
+const BALL_TY = { iskander: 1, kn23: 1, ballistic: 1, s400: 1, zircon: 1, oreshnik: 1 };
+function plRak(n) { n = Math.abs(n) % 100; const d = n % 10; return n > 10 && n < 20 ? 'ракет' : d === 1 ? 'ракета' : d >= 2 && d <= 4 ? 'ракети' : 'ракет'; }
+async function ballSimPass() {
+  if (!BSIM) return;
+  const list = await page.evaluate(() => {
+    const B = window.BallSim; if (!B || !B.list || !B._h) return null;
+    return B.list().filter(x => x && !x.gone && !x.hit && x.tg && x.tg.ll && x.p).map(x => {
+      const km = B._h.dist(x.p, x.tg.ll);
+      return { h: String(x.hid || x.id), ty: x.ty, tn: x.tn, s: x.src && x.src.n, g: x.tg.n, eta: x.v > 0 ? km / x.v : null };
+    });
+  });
+  if (!list || !list.length) return;
+  const S = state.bsim, now = Date.now();
+  const fresh = list.filter(x => !S.sent[x.h]), moved = list.filter(x => S.sent[x.h] && S.tg[x.h] && S.tg[x.h] !== x.g && (x.eta == null || x.eta > 20));
+  if (!fresh.length && !moved.length) return;
+  if (now - (S.last || 0) < BALLISTIC_MIN * 60000) return;            // пауза між повідомленнями — нові підуть наступним
+  const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const mm = e => e == null ? '' : e < 60 ? ' · <b>&lt;1 хв</b>' : ' · ~' + Math.round(e / 60) + ' хв';
+  const groups = new Map();
+  fresh.forEach(x => { const k = x.g + '|' + x.tn + '|' + (x.s || ''); const g = groups.get(k) || { g: x.g, tn: x.tn, ty: x.ty, s: x.s, n: 0, eta: Infinity }; g.n++; if (x.eta != null) g.eta = Math.min(g.eta, x.eta); groups.set(k, g); });
+  const gs = [...groups.values()].sort((a, b) => a.eta - b.eta);
+  const kind = g => BALL_TY[g.ty] ? 'Балістика' : g.tn;
+  const model = g => BALL_TY[g.ty] && g.ty !== 'ballistic' ? ' ' + g.tn : '';
+  // «з Брянщини», «з Криму»; рубежі Ту-22М3 / МіГ-31К — без «звідки» (і так зрозуміло з типу ракети)
+  const fromS = n => { n = String(n || '').replace(/\s*\(.*\)\s*$/, '').trim(); if (!n || /рубіж|носі/i.test(n)) return '';
+    const g = /щина$/.test(n) ? n.replace(/щина$/, 'щини') : /ина$/.test(n) ? n.replace(/ина$/, 'ини') : /ія$/.test(n) ? n.replace(/ія$/, 'ії') : /а$/.test(n) ? n.replace(/а$/, 'и') : n === 'Крим' ? 'Криму' : /[бвгджзклмнпрстфхцчшщ]$/.test(n) ? n + 'а' : n;
+    return ' з ' + esc(g); };
+  const lines = [];
+  if (gs.length === 1) {
+    const g = gs[0];
+    lines.push('🔴 <b>' + esc(kind(g)) + ' → ' + esc(g.g) + '</b>');
+    lines.push(g.n + ' ' + plRak(g.n) + esc(model(g)) + fromS(g.s) + mm(isFinite(g.eta) ? g.eta : null));
+  } else if (gs.length) {
+    lines.push('🔴 <b>' + (gs.every(g => BALL_TY[g.ty]) ? 'Балістика' : 'Ракети') + '</b>');
+    gs.forEach(g => lines.push('→ <b>' + esc(g.g) + '</b> — ' + g.n + ' ' + plRak(g.n) + (gs.some(o => o.tn !== g.tn) ? ' (' + esc(g.tn) + ')' : '') + mm(isFinite(g.eta) ? g.eta : null)));
+  }
+  const mv = new Map(); moved.forEach(x => { const g = mv.get(x.g) || { g: x.g, n: 0, eta: Infinity }; g.n++; if (x.eta != null) g.eta = Math.min(g.eta, x.eta); mv.set(x.g, g); });
+  if (mv.size) { if (lines.length) lines.push(''); [...mv.values()].forEach(g => lines.push('↪️ Далі → <b>' + esc(g.g) + '</b>' + (g.n > 1 ? ' (' + g.n + ')' : '') + mm(isFinite(g.eta) ? g.eta : null))); }
+  if (fresh.length) lines.push('', 'Будьте в укритті 🙏');
+  const res = await sendText(lines.join('\n') + (footerHtml ? '\n\n' + footerHtml : ''));
+  console.log(`Ракети Яструба: нових ${fresh.length}, далі ${moved.length}`, JSON.stringify(res).slice(0, 120));
+  if (res.ok) { list.forEach(x => { if (!S.sent[x.h]) S.sent[x.h] = now; S.tg[x.h] = x.g; }); S.last = now; saveState(); }
+}
+// цілі, про які вже повідомили ракети Яструба (щоб «Пуск балістики … → Київ» з новин не дублював)
+async function bsimTargets() {
+  return (await safe('BallSim цілі', () => page.evaluate(() => (window.BallSim && BallSim.list ? BallSim.list().filter(x => x && !x.gone && x.tg).map(x => x.tg.n) : [])), [])) || [];
+}
+
 // ── БАЛІСТИКА З КАРТИ (kn23, iskanderm, Кинджал, Орєшнік…): шлемо ТЕКСТ одразу, без скріншота (скрін додає секунди) ──
 // Нова ціль = кількість балістичних цілей зросла. Перша — миттєво; наступні, що з'явились протягом BALLISTIC_MIN, йдуть одним повідомленням.
 let ballSeen = 0;
@@ -584,18 +643,16 @@ async function stockPass() {
 const DONATE = process.env.DONATE !== '0';
 const DONATE_SLOTS = (process.env.DONATE_SLOTS || '10:30,22:00').split(',').map(x => x.trim()).filter(Boolean);
 const DONATE_CARD = (process.env.DONATE_CARD || '4441111077546814').replace(/\s+/g, '');
+const DONATE_JAR = process.env.DONATE_JAR || 'https://send.monobank.ua/jar/2GroeDWi1Q';
 function donateText(evening) {
   const card = DONATE_CARD.replace(/(\d{4})(?=\d)/g, '$1 ');
   return [
-    evening ? '🌙 Цілу ніч без перерви інформуватиму вас про ситуацію в небі та продовжуватиму розвивати карту «Яструб Моніторить».'
-            : '☀️ Увесь день без перерви інформую вас про ситуацію в небі та розвиваю карту «Яструб Моніторить».',
+    (evening ? '🌙 Цієї ночі знову будемо з вами — стежимо за небом без перерви.' : '☀️ Ми з вами цілодобово — без реклами й платних підписок.'),
+    'Якщо карта й канал вам допомагають, підтримайте, скільки можете 💛',
     '',
-    'Буду щиро вдячний за будь-яку підтримку — поширення каналу чи донат. Кожен внесок допомагає розвивати проєкт, покращувати карту й додавати нові можливості.',
+    '🫙 <a href="' + DONATE_JAR + '">Банка</a>  ·  💳 <code>' + card + '</code>',
     '',
-    'Дякую кожному, хто з нами! ❤️',
-    '',
-    '💳 <b>Картка для підтримки</b> (натисніть, щоб скопіювати):',
-    '<code>' + card + '</code>'
+    'Дякуємо, що ви з нами 🦅'
   ].join('\n');
 }
 // посеред дня — прохання поширити канал (SHARE_SLOT="15:30", SHARE=0 вимикає, CHANNEL_LINK — посилання)
@@ -604,15 +661,11 @@ const SHARE_SLOT = process.env.SHARE_SLOT || '15:30';
 const CHANNEL_LINK = process.env.CHANNEL_LINK || 'https://t.me/yastrubppo';
 function shareText() {
   return [
-    '📢 <b>Маю до вас невелике прохання!</b>',
+    '📢 Поділіться каналом з рідними й друзями — так вони теж знатимуть, що в небі.',
     '',
-    'Якщо канал «Яструб Моніторить» вам корисний — поділіться ним, будь ласка, з друзями, батьками, рідними та знайомими.',
+    '👉 ' + CHANNEL_LINK,
     '',
-    'Кожне поширення дуже допомагає мені як автору карти: просувати канал і карту та мотивує працювати далі.',
-    '',
-    'Дякую, що ви з нами! 🦅❤️',
-    '',
-    '👉 ' + CHANNEL_LINK
+    'Дякуємо 🦅💛'
   ].join('\n');
 }
 async function sharePass() {
@@ -686,7 +739,7 @@ async function boomPass() {
   const hm = ts => new Date(ts).toLocaleTimeString('uk-UA', { timeZone: 'Europe/Kyiv', hour: '2-digit', minute: '2-digit' });
   const esc = v => String(v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const lines = fresh.map(x => '📍 ' + esc(x.n) + (x.subs.length ? ' (' + esc(x.subs.join(', ')) + ')' : '') + ' — ' + hm(x.ts) + (x.k > 1 ? ' · підтверджують ' + x.k + ' джерела' : ''));
-  const html = '💥 <b>' + (fresh.length > 1 ? 'Вибухи' : 'Вибухи — ' + esc(fresh[0].n)) + '</b>\n' + lines.join('\n') + '\n<i>За даними моніторингових каналів</i>' + (footerHtml ? '\n\n' + footerHtml : '');
+  const html = '💥 <b>' + (fresh.length > 1 ? 'Вибухи' : 'Вибухи — ' + esc(fresh[0].n)) + '</b>\n' + lines.join('\n') + (footerHtml ? '\n\n' + footerHtml : '');
   console.log(`Вибухи: ${fresh.map(x => x.n).join(', ')}`);
   const r = await sendText(html);
   if (r.ok) { fresh.forEach(x => { state.boom.sent[x.n] = now; }); state.boom.last = now; saveState(); }
@@ -730,14 +783,31 @@ if (NEWS_LAUNCHES) {
   await page.waitForFunction(() => (window._dimapNewsHistory && window._dimapNewsHistory.length) || (window._dimapNews && window._dimapNews.length), null, { timeout: NEWS_WAIT_MS })
     .catch(() => console.log('⚠️ Стрічка новин не завантажилась за відведений час — пробую з тим, що є.'));
 }
+// у безперервному режимі стан і архів новин комітимо в репозиторій кожні STATE_PUSH_MIN хв (а не лише в кінці 5-годинного запуску)
+const STATE_PUSH_MIN = Number(process.env.STATE_PUSH_MIN || 0);
+let lastPush = Date.now();
+function pushState() {
+  try {
+    saveState();
+    const sh = c => execSync(c, { cwd: new URL('..', import.meta.url).pathname, stdio: 'pipe', timeout: 60000 }).toString();
+    if (!sh('git status --porcelain state/').trim()) return;
+    sh('git add state/ && git commit -q -m "state: update kab.json"');
+    const br = process.env.GITHUB_REF_NAME || 'main';
+    try { sh('git pull -q --rebase --autostash origin ' + br); } catch (e) {}
+    sh('git push -q origin HEAD:' + br);
+    console.log('стан збережено в репозиторій');
+  } catch (e) { console.log('::warning::стан не збережено: ' + one(e && e.message)); }
+}
 const endAt = Date.now() + RUN_SEC * 1000;
 let lastReload = Date.now(), fails = 0;
 console.log(`Старт: балістика ${BALLISTIC_MIN} хв, пуски БпЛА ${LAUNCH_MIN} хв, ракети ${MISSILE_MIN} хв, ситуація ${SITUATION_MIN} хв; працюю ${RUN_SEC || 0} с; допуск розкладу ${Math.round(SLACK_MS / 1000)} с`);
 for (;;) {
   try {
     if (NEWS_LAUNCHES) await newsPass();
+    if (Date.now() < mapReadyAt) await safe('ракети Яструба', ballSimPass);
     if (!RUN_SEC && Date.now() < mapReadyAt) await page.waitForTimeout(mapReadyAt - Date.now());
     if (Date.now() >= mapReadyAt) {
+      await safe('ракети Яструба', ballSimPass);
       await safe('балістика', ballisticLivePass);
       await safe('ракети', () => summaryPass('missile', 'missile', 'Ракети'));
       await safe('ситуація', () => summaryPass('situation', 'drone', 'Ситуація БпЛА'));
@@ -758,6 +828,7 @@ for (;;) {
     console.log(`::warning::Цикл: ${one(e && e.message)} (підряд ${fails})`);
     if (fails >= 6) await fail('Сторінка не відповідає 6 разів поспіль — завершую, наступний запуск почне з нуля.');
   }
+  if (RUN_SEC && STATE_PUSH_MIN > 0 && Date.now() - lastPush > STATE_PUSH_MIN * 60000) { lastPush = Date.now(); pushState(); }
   if (!RUN_SEC || Date.now() + POLL_SEC * 1000 >= endAt) break;
   if (Date.now() - lastReload > RELOAD_MIN * 60000) {            // профілактичне перезавантаження
     lastReload = Date.now();
