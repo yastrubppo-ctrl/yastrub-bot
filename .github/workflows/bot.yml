@@ -39,7 +39,7 @@ jobs:
           BALLISTIC_MIN: '0.25'     # балістика: перше повідомлення миттєво, наступні — з паузою 15 с
           LAUNCH_MIN: '5'
           MISSILE_MIN: '5'
-          SITUATION_MIN: '10'
+          SITUATION_MIN: '20'
         run: node bot/post.mjs
       - name: Зберегти стан (щоб наступний запуск не дублював повідомлення)
         if: always()

@@ -27,7 +27,7 @@ const LAUNCH_MIN    = Number(process.env.LAUNCH_MIN ?? 5);          // пуск�
 const MISSILE_MIN   = Number(process.env.MISSILE_MIN ?? 5);         // крилаті та інші ракети в повітрі (Х-101, Калібр, Іскандер-К…; балістика — окремо й миттєво; Герань-5 і Бандероль — це БпЛА)
 const STRAT_MIN     = Number(process.env.STRAT_MIN ?? 30);         // стратегічна авіація: оновлення «де летять» раз на N хв (виліт, маневр, пуск — одразу)
 const STRAT_ALERTS  = process.env.STRAT_ALERTS !== '0';            // STRAT_ALERTS=0 вимикає повідомлення про стратегічну авіацію
-const SITUATION_MIN = Number(process.env.SITUATION_MIN ?? 10);      // загальна ситуація по БпЛА (шахеди, реактивні, Герань-5, Бандероль…)
+const SITUATION_MIN = Number(process.env.SITUATION_MIN ?? 20);      // загальна ситуація по БпЛА (шахеди, реактивні, Герань-5, Бандероль…)
 const RUN_SEC       = Number(process.env.RUN_SEC ?? process.env.NEWS_WATCH_SEC ?? 0);   // скільки секунд працювати безперервно (0 = один прохід і вихід)
 const POLL_SEC      = Number(process.env.POLL_SEC || 3);            // як часто перевіряти новини і цілі на карті (секунди)
 const RELOAD_MIN    = Number(process.env.RELOAD_MIN || 30);         // перезавантажувати сторінку кожні N хв (проти витоків пам'яті у довгому запуску)
