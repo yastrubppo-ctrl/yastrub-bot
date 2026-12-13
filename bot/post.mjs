@@ -27,7 +27,8 @@ const LAUNCH_MIN    = Number(process.env.LAUNCH_MIN ?? 5);          // пуск�
 const MISSILE_MIN   = Number(process.env.MISSILE_MIN ?? 5);         // крилаті та інші ракети в повітрі (Х-101, Калібр, Іскандер-К…; балістика — окремо й миттєво; Герань-5 і Бандероль — це БпЛА)
 const STRAT_MIN     = Number(process.env.STRAT_MIN ?? 30);         // стратегічна авіація: оновлення «де летять» раз на N хв (виліт, маневр, пуск — одразу)
 const STRAT_ALERTS  = process.env.STRAT_ALERTS !== '0';            // STRAT_ALERTS=0 вимикає повідомлення про стратегічну авіацію
-const SITUATION_MIN = Number(process.env.SITUATION_MIN ?? 20);      // загальна ситуація по БпЛА (шахеди, реактивні, Герань-5, Бандероль…)
+const SITUATION_MIN = Number(process.env.SITUATION_MIN ?? 20);
+const BALL_DEDUP_MIN = Number(process.env.BALL_DEDUP_MIN ?? 20);   // балістика: загроза з того самого місця після пуску/загрози — не раніше ніж через N хв      // загальна ситуація по БпЛА (шахеди, реактивні, Герань-5, Бандероль…)
 const RUN_SEC       = Number(process.env.RUN_SEC ?? process.env.NEWS_WATCH_SEC ?? 0);   // скільки секунд працювати безперервно (0 = один прохід і вихід)
 const POLL_SEC      = Number(process.env.POLL_SEC || 3);            // як часто перевіряти новини і цілі на карті (секунди)
 const RELOAD_MIN    = Number(process.env.RELOAD_MIN || 30);         // перезавантажувати сторінку кожні N хв (проти витоків пам'яті у довгому запуску)
@@ -202,6 +203,19 @@ async function newsPass(label) {
   const covered = e => e.kind === 'ballistic' && e.status === 'launch' && (e.targets || []).length && e.targets.every(t => bt.some(n => String(n).toLowerCase().slice(0, 5) === String(t).toLowerCase().slice(0, 5)));
   pick.events.filter(covered).forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; });
   pick.events = pick.events.filter(e => !covered(e));
+  // балістика без повторів: «південний напрямок» / «з моря» = Крим. У пості з пуском не дописуємо «можливу загрозу» звідти ж,
+  // а після пуску чи загрози з того самого місця BALL_DEDUP_MIN хв — нову загрозу звідти не шлемо (інші канали пишуть те саме іншими словами)
+  {
+    const canon = e => { const r = String(e.region || '').toLowerCase(); return /крим|південн\p{L}* напрям|море/u.test(r) ? 'крим' : r; };
+    const seen = state.news.ballSeen = state.news.ballSeen || {}, now = Date.now(), win = BALL_DEDUP_MIN * 60000;
+    for (const k of Object.keys(seen)) if (now - seen[k].t > win) delete seen[k];
+    const anyLaunch = pick.events.some(e => e.kind === 'ballistic' && e.status === 'launch');
+    const drop = e => e.kind === 'ballistic' && (e.region || (e.status === 'threat' && anyLaunch)) && (
+      (e.status === 'threat' && (anyLaunch || seen[canon(e)])) ||
+      (e.status === 'launch' && seen[canon(e)] && seen[canon(e)].s === 'launch' && now - seen[canon(e)].t < 5 * 60000));
+    const gone = pick.events.filter(drop);
+    if (gone.length) { console.log('Балістика: повтор, не шлю —', gone.map(e => e.status + ' ' + e.region).join(', ')); gone.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); pick.events = pick.events.filter(e => !gone.includes(e)); }
+  }
   const channels = [
     ['ballistic', 'балістика', pick.events.filter(e => e.kind === 'ballistic')],
     ['launch', 'БпЛА/доставка', pick.events.filter(e => e.kind !== 'ballistic')],
@@ -211,7 +225,11 @@ async function newsPass(label) {
     const k0 = sendKind; sendKind = key === 'ballistic' ? 'urgent' : 'soft';
     let res; try { res = await sendText(formatEvents(evs, footerHtml)); } finally { sendKind = k0; }
     console.log(`Пуски з новин (${name}):`, JSON.stringify(res).slice(0, 200));
-    if (res.ok) { evs.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); mark(key); }
+    if (res.ok) {
+      evs.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); mark(key);
+      if (key === 'ballistic') evs.forEach(e => { if (!e.region) return; const r = String(e.region).toLowerCase(), c = /крим|південн\p{L}* напрям|море/u.test(r) ? 'крим' : r, o = (state.news.ballSeen = state.news.ballSeen || {})[c];
+        state.news.ballSeen[c] = { s: e.status === 'launch' || (o && o.s === 'launch') ? 'launch' : 'threat', t: Date.now() }; });
+    }
     else console.log(`::warning::Новини (${name}) не надіслано: ${res.description}`);
   }
   return pick.events.length;

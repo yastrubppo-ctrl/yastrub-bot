@@ -526,7 +526,8 @@ const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(
 export function formatEvents(events, footerHtml) {
   const blocks = [];
   // балістика — першою: це найтерміновіше
-  for (const status of ['launch', 'threat']) {
+  const hasLaunch = events.some(e => e.kind === 'ballistic' && e.status === 'launch');   // є пуск — «можливу загрозу» не дописуємо
+  for (const status of hasLaunch ? ['launch'] : ['threat']) {
     const bs = events.filter(e => e.kind === 'ballistic' && e.status === status);
     if (!bs.length) continue;
     const onlyK = bs.every(e => (e.missiles || []).length && e.missiles.every(m => m === 'Іскандер-К'));   // крилаті «Іскандер-К» з тих самих комплексів
