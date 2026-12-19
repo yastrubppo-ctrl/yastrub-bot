@@ -773,7 +773,7 @@ async function updPass() {
   const list = await r.json();
   state.upd = state.upd || {};
   for (const u of Array.isArray(list) ? list : []) {
-    if (!u || !u.id || !u.html || state.upd[u.id]) continue;
+    if (!u || !u.id || !u.html || state.upd[u.id] || (state.announce || {})[u.id]) continue;   // уже вийшов разовим оголошенням (announce.json) з тим самим id
     if (u.ts && Date.now() - Date.parse(u.ts) > 3 * 86400000) { state.upd[u.id] = -1; continue; }
     const res = await sendText(u.html + (footerHtml ? '\n\n' + footerHtml : ''));
     console.log(`Оновлення сайту: ${u.id}`, JSON.stringify(res).slice(0, 120));
