@@ -760,6 +760,28 @@ async function announcePass() {
   if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.announce[a.id]; saveState(); }
 }
 
+// ── Описи оновлень сайту (/api/upd, з ключем): новий запис — один раз, щойно збірка з ним запрацювала на сайті ──
+// Лише з 08:00 до 23:00 за Києвом і не старші за 3 доби (щоб після втрати стану не повторити старі)
+let lastUpdCheck = 0;
+async function updPass() {
+  if (!process.env.YS_TG_KEY || Date.now() - lastUpdCheck < 5 * 60000) return;
+  lastUpdCheck = Date.now();
+  const h = +new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Kyiv', hour: '2-digit', hourCycle: 'h23' }).format(new Date());
+  if (h < 8 || h >= 23) return;
+  const r = await fetch(siteOrigin + '/api/upd', { headers: { 'x-sync-key': process.env.YS_TG_KEY, 'user-agent': 'map-client/1.0' }, cache: 'no-store', signal: AbortSignal.timeout(20000) });
+  if (!r.ok) { console.log(`Оновлення сайту: /api/upd ${r.status}`); return; }
+  const list = await r.json();
+  state.upd = state.upd || {};
+  for (const u of Array.isArray(list) ? list : []) {
+    if (!u || !u.id || !u.html || state.upd[u.id]) continue;
+    if (u.ts && Date.now() - Date.parse(u.ts) > 3 * 86400000) { state.upd[u.id] = -1; continue; }
+    const res = await sendText(u.html + (footerHtml ? '\n\n' + footerHtml : ''));
+    console.log(`Оновлення сайту: ${u.id}`, JSON.stringify(res).slice(0, 120));
+    if (res.ok) { state.upd[u.id] = Date.now(); saveState(); }
+    break;                                            // за раз — один пост
+  }
+}
+
 // ── Попередження «протягом 48 год» (райони, населені пункти, ймовірні цілі) — одразу, один раз на попередження ──
 async function warnPass() {
   const list = await page.evaluate(() => (window.StockWatch && StockWatch.warnPending ? StockWatch.warnPending() : []));
@@ -882,6 +904,7 @@ for (;;) {
       await run('soft', 'підліт до міст', approachPass);
       await run('soft', 'вибухи', boomPass);
       await run('urgent', 'оголошення', announcePass);
+      await run('soft', 'оновлення сайту', updPass);
       await run('urgent', 'стратегічна авіація', stratPass);
       await safe('архів повідомлень', archiveRun);
       await run('soft', 'наявність БпЛА', stockPass);
