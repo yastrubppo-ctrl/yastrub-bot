@@ -5,7 +5,11 @@ import { execSync } from 'node:child_process';
 import { pickNewEvents, formatEvents, toMapTriggers } from './launches.mjs';
 import { heatmapDue } from './heatmap.mjs';
 import { pickAirForce, formatMorning, MON } from './morning.mjs';
-import { drawLegendInPage, legendArgs } from './legend.mjs';
+// легенда підвантажується заново при кожному знімку (після git pull у циклі нова версія діє без перезапуску)
+async function legendMod() {
+  try { const u = new URL('./legend.mjs', import.meta.url); return await import(u.href + '?v=' + fs.statSync(u).mtimeMs); }
+  catch (e) { return await import('./legend.mjs'); }
+}
 
 const { TG_BOT_TOKEN, TG_CHAT_ID, SITE_URL, VERCEL_BYPASS } = process.env;
 const SKIP_IF_EMPTY = process.env.SKIP_IF_EMPTY !== '0';
@@ -358,7 +362,8 @@ function frameUkraine() { return page.evaluate(([bounds, pad]) => {
 async function prepareShot2() {
 await waitMapIdle(9000);
 // ── ЛЕГЕНДА КАРТИ ── (bot/legend.mjs)
-const legendInfo = await safe('легенда', () => page.evaluate(drawLegendInPage, legendArgs()), null);
+const LG = await legendMod();
+const legendInfo = await safe('легенда', () => page.evaluate(LG.drawLegendInPage, LG.legendArgs()), null);
 console.log('Легенда:', legendInfo ? JSON.stringify(legendInfo) : '⚠️ НЕ вдалося побудувати');
   await page.waitForTimeout(500);
 }
