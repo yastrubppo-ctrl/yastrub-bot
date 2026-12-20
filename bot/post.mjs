@@ -586,12 +586,18 @@ async function stratPass() {
     state.strat.sent[e.key] = now;
     if (now - e.ts > 6 * 3600000) continue;                 // старе (після перезапуску) — не дублюємо
     if (e.k === 'prob' && e.summary) continue;              // ймовірність уже є в підсумку за добу
+    // підсумок «за добу» пишуть багато каналів у різний час — у канал лише один раз на 12 год
+    if (e.k === 'summary' && state.strat.sumAt && now - state.strat.sumAt < 12 * 3600000) { console.log('Стратегічна авіація: підсумок за добу вже був — пропускаю'); continue; }
+    // той самий текст (передислокація з іншого звіту/каналу, інший час) — не повторюємо
+    { const hs = String(e.key).split('|').pop(), dup = Object.keys(state.strat.sent).some(k => k !== e.key && k.split('|')[0] === e.k && k.split('|').pop() === hs);
+      if (dup) { console.log(`Стратегічна авіація: ${e.k} — такий самий уже був, пропускаю`); continue; } }
     const txt = await page.evaluate(([k, key]) => StratSim.airReport(k, key), [e.k, e.key]);
     if (!txt) continue;
     console.log(`Стратегічна авіація (без скрінів): ${e.k}`);
     const k0 = sendKind; sendKind = 'quiet';
     const r = await sendText(txt + (footerHtml ? '\n\n' + footerHtml : '')).finally(() => { sendKind = k0; });
     if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.strat.sent[e.key]; }
+    else if (e.k === 'summary') state.strat.sumAt = now;
     saveState();
   }
   const fresh = (st.events || []).filter(e => !AIR[e.k] && !state.strat.sent[e.key] && now - e.ts < 3 * 3600000);
