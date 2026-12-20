@@ -425,8 +425,17 @@ async function shotGuard() {
   shotReady = false; await prepareShot(); await page.waitForTimeout(800);
   if (!(await ok())) throw new Error('панелі сайту не приховані — знімок скасовано');
 }
+// кадр «Україна» перед КОЖНИМ знімком: сайт міг сам перезавантажитись (нова версія) або скинути вид — тоді карта на стартовому зумі й країна дрібна
+async function ensureFrame() {
+  await safe('карта готова', () => page.waitForFunction(() => { const m = window.map; return !!(m && (!m._ml || (m._ml.loaded && m._ml.isStyleLoaded()))); }, null, { timeout: 15000 }));
+  await safe('кадр карти', frameUkraine);
+  const fr = await safe('перевірка кадру', () => page.evaluate(([b]) => { const m = window.map; if (!m) return null; const a = m.latLngToContainerPoint([b[1][0], b[0][1]]), z = m.latLngToContainerPoint([b[0][0], b[1][1]]), s = m.getSize();
+    return { z: +m.getZoom().toFixed(2), fill: +Math.max((z.x - a.x) / s.x, (z.y - a.y) / s.y).toFixed(2) }; }, [FRAME_BOUNDS]), null);
+  if (fr && fr.fill < 0.85) { console.log('⚠️ Кадр злетів (' + JSON.stringify(fr) + ') — ставлю ще раз'); await page.waitForTimeout(1500); await safe('кадр карти', frameUkraine); }
+}
 async function takeShot() {
   await prepareShot();
+  await ensureFrame();
   await safe('__launchTrigger', () => page.evaluate(t => (window.__launchTrigger ? window.__launchTrigger(t) : -1), mapTriggers), -1);
   await page.waitForTimeout(600);
   await waitMapIdle(5000);                       // тайли й шари домальовані — скрін без «дірок»
