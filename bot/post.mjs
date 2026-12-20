@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { execSync } from 'node:child_process';
 import { pickNewEvents, formatEvents, toMapTriggers } from './launches.mjs';
 import { heatmapDue } from './heatmap.mjs';
+import { pickAirForce, formatMorning, MON } from './morning.mjs';
 
 const { TG_BOT_TOKEN, TG_CHAT_ID, SITE_URL, VERCEL_BYPASS } = process.env;
 const SKIP_IF_EMPTY = process.env.SKIP_IF_EMPTY !== '0';
@@ -50,6 +51,8 @@ const api = async (m, body) => {
     if (Date.now() - (state.softLast || 0) < SOFT_GAP_MIN * 60000) return { ok: false, description: 'throttled: тиша в каналі' };
     body.set('disable_notification', 'true');
   }
+  // 'quiet' — без звуку, але одразу (КАБи, оновлення стратегів, оголошення, зведення). Зі звуком — лише балістика і виліт / пуски стратегів
+  if (first && sendKind === 'quiet') body.set('disable_notification', 'true');
   if (first && m !== 'sendMediaGroup' && !body.has('reply_markup')) body.set('reply_markup', KB);   // під кожним постом — «Карта» і «Підтримати»
   try {
     const r = await fetch(`https://api.telegram.org/bot${TG_BOT_TOKEN}/${m}`, { method: 'POST', body, signal: AbortSignal.timeout(60000) });   // без тайм-ауту завислий запит зупиняв бота на години
@@ -621,7 +624,8 @@ async function stratPass() {
     const txt = await page.evaluate(([k, key]) => StratSim.airReport(k, key), [e.k, e.key]);
     if (!txt) continue;
     console.log(`Стратегічна авіація (без скрінів): ${e.k}`);
-    const r = await sendText(txt + (footerHtml ? '\n\n' + footerHtml : ''));
+    const k0 = sendKind; sendKind = 'quiet';
+    const r = await sendText(txt + (footerHtml ? '\n\n' + footerHtml : '')).finally(() => { sendKind = k0; });
     if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.strat.sent[e.key]; }
     saveState();
   }
@@ -658,7 +662,8 @@ async function stratPass() {
     await waitMapIdle(5000);
   }
   const text = html + (footerHtml ? '\n\n' + footerHtml : '');
-  const ok = shot2 ? await sendAlbum(text, [shot1, shot2]) : await sendReport(text, shot1);
+  const k0 = sendKind; if (!(kind === 'launch' || kind === 'maneuver' || kind === 'takeoff')) sendKind = 'quiet';   // звук — лише виліт / маневр / пуски
+  let ok; try { ok = shot2 ? await sendAlbum(text, [shot1, shot2]) : await sendReport(text, shot1); } finally { sendKind = k0; }
   if (ok) { fresh.forEach(e => { state.strat.sent[e.key] = now; }); mark('strat'); }
 }
 
@@ -845,6 +850,40 @@ async function midnightPass() {
   if (ok) { state.heat = { ...(state.heat || {}), lastDay: d.day, sentAt: Date.now(), rows: prep ? prep.rows : 0 }; saveState(); }
 }
 
+// ── Ранкове зведення ночі (07:00–11:00 за Києвом): чекаємо звіт Повітряних сил до 10:00, потім шлемо й без нього ──
+// цифри атаки — зі звіту ПС, а з мапи — теплова карта маршрутів з 18:00 учора, пікова година і куди летіли. Без звуку, раз на ранок.
+const MORNING = process.env.MORNING !== '0';
+const MORNING_FROM = 7 * 60, MORNING_WAIT = 10 * 60, MORNING_LAST = 11 * 60;
+async function morningPass() {
+  const k = kyivNow(); if (k.min < MORNING_FROM || k.min > MORNING_LAST) return;
+  state.morning = state.morning || {};
+  if (state.morning.lastDay === k.day) return;
+  const news = await page.evaluate(() => (window._dimapNewsHistory && window._dimapNewsHistory.length ? window._dimapNewsHistory : (window._dimapNews || []))
+    .filter(n => String(n.channel || '').toLowerCase() === 'kpszsu').slice(0, 200).map(n => ({ channel: n.channel, date: n.date, text: n.textPlain || n.text })));
+  const af = pickAirForce(news, Date.now());
+  if (!af && k.min < MORNING_WAIT) return;
+  const now = Date.now(), from = now - (k.min + 6 * 60) * 60000;   // з 18:00 учора за Києвом
+  const dd = +k.day.slice(8), mon = MON[+k.day.slice(5, 7) - 1];
+  await prepareShot();
+  let shot = null, map = null;
+  try {
+    map = await safe('__nightPrepare', () => page.evaluate(([f, t]) => (window.__nightPrepare ? window.__nightPrepare(f, t, { keepView: true }) : null), [from, now]), null);
+    if (map) {
+      await safe('тригери', () => page.evaluate(t => (window.__launchTrigger ? window.__launchTrigger(t) : -1), mapTriggers), -1);
+      await page.waitForTimeout(600); await waitMapIdle(6000); await shotGuard();
+      shot = await page.screenshot({ type: 'jpeg', quality: 85 });
+    }
+  } finally {
+    await safe('__midnightClear', () => page.evaluate(() => window.__midnightClear && window.__midnightClear()));
+  }
+  const html = formatMorning({ af, map, day: dd, mon, footerHtml });
+  state.morning.lastDay = k.day; saveState();
+  if (!html) { console.log('Ранкове зведення: немає ні звіту ПС, ні маршрутів — пропускаю'); return; }
+  console.log(`Ранкове зведення: ПС ${af ? af.att + '/' + af.down : '—'}, маршрутів ${map ? map.n : '—'}`);
+  const ok = shot ? await sendReport(html, shot) : (await sendText(html)).ok;
+  if (!ok) { delete state.morning.lastDay; saveState(); }
+}
+
 // ══ АРХІВ ПОВІДОМЛЕНЬ (state/news/*.jsonl) — раз на 4 хв ══
 let lastArch = 0;
 async function archiveRun() {
@@ -900,17 +939,18 @@ for (;;) {
       await run('urgent', 'балістика', ballisticLivePass);
       await run('soft', 'ракети', () => summaryPass('missile', 'missile', 'Ракети'));
       await run('soft', 'ситуація', () => summaryPass('situation', 'drone', 'Ситуація БпЛА'));
-      await run('urgent', 'КАБ', kabPass);
+      await run('quiet', 'КАБ', kabPass);
       await run('soft', 'підліт до міст', approachPass);
       await run('soft', 'вибухи', boomPass);
-      await run('urgent', 'оголошення', announcePass);
+      await run('quiet', 'оголошення', announcePass);
       await run('soft', 'оновлення сайту', updPass);
       await run('urgent', 'стратегічна авіація', stratPass);
       await safe('архів повідомлень', archiveRun);
       await run('soft', 'наявність БпЛА', stockPass);
       await run('soft', 'підтримка', donatePass);
       await run('soft', 'поширення каналу', sharePass);
-      if (MIDNIGHT) await run('urgent', 'нічний підсумок', midnightPass);
+      if (MIDNIGHT) await run('quiet', 'нічний підсумок', midnightPass);
+      if (MORNING) await run('quiet', 'ранкове зведення', morningPass);
     }
     fails = 0;
   } catch (e) {
