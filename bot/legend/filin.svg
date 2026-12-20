@@ -1,0 +1,13 @@
+<svg width="468" height="650" viewBox="0 100 468 650" fill="none" xmlns="http://www.w3.org/2000/svg">
+<polygon points="200,592 154,628 160,662 208,648" fill="#0B74C8" stroke="#04213F" stroke-width="18" stroke-linejoin="round"/>
+<polygon points="268,592 314,628 308,662 260,648" fill="#0B74C8" stroke="#04213F" stroke-width="18" stroke-linejoin="round"/>
+<polygon points="198,336 60,434 70,452 198,414" fill="#1E9BF0" stroke="#04213F" stroke-width="18" stroke-linejoin="round"/>
+<polygon points="270,336 408,434 398,452 270,414" fill="#1E9BF0" stroke="#04213F" stroke-width="18" stroke-linejoin="round"/>
+<path d="M234 128C214 150 198 200 196 250V560C196 610 214 655 226 676Q234 684 242 676C254 655 272 610 272 560V250C270 200 254 150 234 128Z" fill="#4FC8FF"/>
+<path d="M210 272V540" stroke="#E3FBFF" stroke-width="9" stroke-linecap="round" opacity=".6"/>
+<path d="M214 604V492C214 474 223 464 234 464C245 464 254 474 254 492V604Z" fill="#1E9BF0" stroke="#04213F" stroke-width="10" stroke-linejoin="round"/>
+<path d="M234 604V668" stroke="#04213F" stroke-width="8" stroke-linecap="round"/>
+<path d="M234 128C214 150 198 200 196 250V560C196 610 214 655 226 676Q234 684 242 676C254 655 272 610 272 560V250C270 200 254 150 234 128Z" stroke="#04213F" stroke-width="18" stroke-linejoin="round"/>
+<path d="M226 690H242L234 736Z" fill="#EF4444"/>
+<path d="M230 690H238L234 714Z" fill="#FBBF24"/>
+</svg>
