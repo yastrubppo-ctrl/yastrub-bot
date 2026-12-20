@@ -361,14 +361,19 @@ function frameUkraine() { return page.evaluate(([bounds, pad]) => {
 }, [FRAME_BOUNDS, FRAME_PADDING]); }
 async function prepareShot2() {
 await waitMapIdle(9000);
-// ── ЛЕГЕНДА КАРТИ ── (bot/legend.mjs)
-const LG = await legendMod();
-const legendInfo = await safe('легенда', () => page.evaluate(LG.drawLegendInPage, LG.legendArgs()), null);
-console.log('Легенда:', legendInfo ? JSON.stringify(legendInfo) : '⚠️ НЕ вдалося побудувати');
+await drawLegend();
   await page.waitForTimeout(500);
+}
+// ── ЛЕГЕНДА КАРТИ ── (bot/legend.mjs). Малюємо перед КОЖНИМ знімком: сайт міг перезавантажитись (нова версія) і стерти її
+async function drawLegend() {
+  const LG = await legendMod();
+  const legendInfo = await safe('легенда', () => page.evaluate(LG.drawLegendInPage, LG.legendArgs()), null);
+  if (!legendInfo || !legendInfo.ok) console.log('Легенда:', legendInfo ? JSON.stringify(legendInfo) : '⚠️ НЕ вдалося побудувати');
+  return legendInfo;
 }
 // останній запобіжник перед КОЖНИМ знімком: панелі сайту (адмінка, меню) приховані. Якщо ні — ховаємо; не вийшло — знімок не робимо.
 async function shotGuard() {
+  await drawLegend();
   const ok = () => page.evaluate(() => { if (!document.getElementById('tg-shot-css')) return false;
     const vis = el => el && el.getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
     return ![...document.body.children].some(el => el.id !== 'map' && !/^(SCRIPT|STYLE|LINK)$/.test(el.tagName) && !el.classList.contains('brand-badge') && !el.classList.contains('clock-container') && vis(el) && el.getBoundingClientRect().width > 40); }).catch(() => false);
