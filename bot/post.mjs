@@ -155,6 +155,9 @@ await page.addInitScript(msgs => {
   } catch (e) {}
 }, state.strat.msgs);
 
+// цілі — ТІ САМІ, що бачать глядачі: без бети, тренувань і власних розрахунків цієї сторінки. На карті немає — у канал не йде.
+await page.addInitScript(() => { window.__ysPub = 1; });
+
 // адмін-сесія (cookie ysadm): без неї сайт, поки закритий для відвідувачів, віддає лише сторінку «технічні роботи»
 if (process.env.YS_TG_KEY) { try { const r = await page.request.post(siteOrigin + '/api/adm', { headers: { 'x-sync-key': process.env.YS_TG_KEY, referer: siteOrigin + '/' } }); console.log('адмін-сесія:', r.status()); } catch (e) { console.log('адмін-сесія: помилка', e && e.message); } }
 const resp = await page.goto(SITE_URL, { waitUntil: 'domcontentloaded', timeout: 60000 });
