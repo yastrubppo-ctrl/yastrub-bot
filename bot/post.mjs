@@ -31,7 +31,7 @@ const FRAME_PADDING = Number(process.env.FRAME_PADDING || 18);              // �
 const BALLISTIC_MIN = Number(process.env.BALLISTIC_MIN ?? 0.25);    // балістика: перше повідомлення — МИТТЄВО; наступні нові цілі збираються не довше ніж стільки хвилин (0.25 = 15 с, щоб залп не дав 10 повідомлень)
 const LAUNCH_MIN    = Number(process.env.LAUNCH_MIN ?? 5);          // пуски БпЛА (+ доставка)
 const MISSILE_MIN   = Number(process.env.MISSILE_MIN ?? 5);         // крилаті та інші ракети в повітрі (Х-101, Калібр, Іскандер-К…; балістика — окремо й миттєво; Герань-5 і Бандероль — це БпЛА)
-const STRAT_MIN     = Number(process.env.STRAT_MIN ?? 30);         // стратегічна авіація: оновлення «де летять» раз на N хв (виліт, маневр, пуск — одразу)
+const STRAT_MIN     = Number(process.env.STRAT_MIN ?? 90);         // стратегічна авіація: оновлення «де летять» раз на N хв (виліт, маневр, пуск — одразу)
 const STRAT_ALERTS  = process.env.STRAT_ALERTS !== '0';            // STRAT_ALERTS=0 вимикає повідомлення про стратегічну авіацію
 const SITUATION_MIN = Number(process.env.SITUATION_MIN ?? 20);
 const BALL_DEDUP_MIN = Number(process.env.BALL_DEDUP_MIN ?? 20);   // балістика: загроза з того самого місця після пуску/загрози — не раніше ніж через N хв      // загальна ситуація по БпЛА (шахеди, реактивні, Герань-5, Бандероль…)
@@ -610,6 +610,13 @@ async function stratPass() {
     if (k === 'etaBorder') k = launched ? 'launch' : null;      // «підліт КР до кордону» без пуску зі стратегів — не наша тема (напр. Калібри)
     if (k && STRAT_URGENT[k] && (!kind || STRAT_URGENT[k] > STRAT_URGENT[kind])) kind = k;
   });
+  // «виліт» — одразу лише для НОВОЇ групи (новий аеродром за 12 год). «Ще 3 борти» / уточнення тієї самої групи — у звичайне оновлення (раз на STRAT_MIN)
+  if (kind === 'takeoff') {
+    state.strat.tkBase = Object.fromEntries(Object.entries(state.strat.tkBase || {}).filter(([, t]) => now - t < 12 * 3600000));
+    const bs = live.map(g => String(g.base || '')).filter(Boolean), fresh2 = bs.filter(b => !state.strat.tkBase[b]);
+    if (!fresh2.length && bs.length) { console.log('Стратегічна авіація: виліт тієї самої групи — в наступне оновлення'); kind = null; }
+    else bs.forEach(b => { state.strat.tkBase[b] = state.strat.tkBase[b] || now; });
+  }
   // повернення — лише ДВА пости: «повертаються» і «сіли» (раніше кожне повідомлення каналу про повернення + оновлення кожні 10 хв)
   if (kind === 'rtb') {
     const sig = await page.evaluate(() => { try { return StratSim.state.groups.filter(g => g.state === 'rtb').map(g => g.title + ':' + (g.planes.length && g.planes.every(p => p.landed) ? 'land' : 'ret')).join(';'); } catch (e) { return ''; } });
