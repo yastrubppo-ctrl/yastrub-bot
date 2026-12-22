@@ -207,7 +207,7 @@ const readNews = () => page.evaluate(() => {
 // пуски БпЛА/доставка — не частіше ніж раз на LAUNCH_MIN. Те, що не встигло піти через паузу, повернеться на наступній передачі (поки новина свіжа).
 async function newsPass(label) {
   const raw = await readNews();
-  const pick = pickNewEvents(raw, state, Date.now(), { maxAgeMin: NEWS_MAX_AGE_MIN });
+  const pick = pickNewEvents(raw, state, Date.now(), { maxAgeMin: NEWS_MAX_AGE_MIN, mapLaunch: process.env.BSIM !== '0' });
   if (pick.active && pick.active.length) mapTriggers = toMapTriggers(pick.active, { threatToo: BALLISTIC_THREAT_BLINK });
   if (pick.events.length || label) console.log(`${label || 'Новини'}: ${pick.stats.total} у стрічці, свіжих ${pick.stats.fresh}, без дати ${pick.stats.noDate}; подій: ${pick.stats.parsed}; до публікації: ${pick.events.length}`);
   if (!NEWS_SEND || !pick.events.length) return pick.events.length;

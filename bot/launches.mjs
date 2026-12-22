@@ -612,7 +612,10 @@ export function confirmLaunches(events, enemyAd = new Set()) {
   };
   return events.filter(e => !(e.kind === 'ballistic' && e.status === 'launch' && e._ch) || ok(e));
 }
-export function pickNewEvents(raw, state, now, { maxAgeMin = 20 } = {}) {
+// Балістика — лише з цих двох каналів (як на мапі): решта пише «попередньо є виходи», «угроза / пуск» ще на етапі загрози.
+// mapLaunch: «Пуск» з новин не публікуємо взагалі — про ракету пише ballSimPass, коли вона справді з'явилась на мапі.
+export const BALL_CH = new Set(['kyiv_airdef', 'eradarrua']);
+export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = false } = {}) {
   const sent = (state && state.news && state.news.sent) || {};
   const stats = { total: raw.length, fresh: 0, noDate: 0, parsed: 0 }, enemyAd = new Set();
   const events = [];
@@ -624,6 +627,7 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20 } = {}) {
     let ev = parseNews(n.text);
     // пуск балістики — лише якщо він є і без речень-розмов, прогнозів та порад («чую балістику після 22:35», «думаю…», «реагуємо на…»)
     if (ev.some(e => e.kind === 'ballistic' && e.status === 'launch') && !parseNews(liveOnly(n.text)).some(e => e.kind === 'ballistic' && e.status === 'launch')) ev = ev.filter(e => !(e.kind === 'ballistic' && e.status === 'launch'));
+    if (n.ch) ev = ev.filter(e => e.kind !== 'ballistic' || (BALL_CH.has(String(n.ch).toLowerCase()) && !(mapLaunch && e.status === 'launch')));
     if (n.ch) ev.forEach(e => { e._ch = String(n.ch).toLowerCase(); e._ts = ts; });
     if (n.ch && ENEMY_AD_RE.test(norm(n.text)) && now - ts < 6 * 60000) enemyAd.add(String(n.ch).toLowerCase());
     stats.parsed += ev.length;
