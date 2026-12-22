@@ -35,6 +35,9 @@ jobs:
       # HOOKS_TIMEOUT_MS: '60000'
     steps:
       - uses: actions/checkout@v4
+        with:
+          # вершина гілки на момент СТАРТУ, а не коміт, з яким запуск став у чергу: інакше бот бере стару пам'ять (state/) і повторює пости
+          ref: ${{ github.ref_name }}
 
       - uses: actions/setup-node@v4
         with:
