@@ -1,3 +1,4 @@
+import { stratKind, stratText } from './strat-kind.mjs';
 import { archivePass } from './archive.mjs';
 import { chromium } from 'playwright';
 import fs from 'node:fs';
@@ -607,12 +608,7 @@ async function stratPass() {
   // «живі» групи — ті, про які є новини (розрахункове «повертаються» не рахується)
   const live = st.groups.filter(g => !g.auto && g.state !== 'gone');
   const launched = st.groups.some(g => g.launched);
-  let kind = null;
-  fresh.forEach(e => {
-    let k = e.k;
-    if (k === 'etaBorder') k = launched ? 'launch' : null;      // «підліт КР до кордону» без пуску зі стратегів — не наша тема (напр. Калібри)
-    if (k && STRAT_URGENT[k] && (!kind || STRAT_URGENT[k] > STRAT_URGENT[kind])) kind = k;
-  });
+  let { kind, act } = stratKind(fresh, st.groups.filter(g => g.state !== 'gone'), now);
   // «виліт» — одразу лише для НОВОЇ групи (новий аеродром за 12 год). «Ще 3 борти» / уточнення тієї самої групи — у звичайне оновлення (раз на STRAT_MIN)
   if (kind === 'takeoff') {
     state.strat.tkBase = Object.fromEntries(Object.entries(state.strat.tkBase || {}).filter(([, t]) => now - t < 12 * 3600000));
@@ -631,7 +627,7 @@ async function stratPass() {
     kind = 'update';
   }
   if (!live.length && kind !== 'rtb') { fresh.forEach(e => { state.strat.sent[e.key] = now; }); saveState(); return; }
-  const html = await page.evaluate(k => StratSim.reportHtml(k), kind);
+  const html = stratText(await page.evaluate(k => StratSim.reportHtml(k), kind), kind, act, st.groups);
   console.log(`Стратегічна авіація: ${kind}, груп ${st.groups.length}, нових подій ${fresh.length}`);
   const shot1 = await takeShot();                                     // 1) загальна інформація — Україна
   let shot2 = null;

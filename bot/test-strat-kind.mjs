@@ -1,0 +1,15 @@
+import { stratKind, stratText } from './strat-kind.mjs';
+let ok = 0, bad = 0; const t = (n, c) => { c ? ok++ : bad++; console.log((c ? '✓ ' : '✗ ') + n); };
+const N = 1e12, m = 60000, T160 = { title: '5× Ту-160', base: 'Українка', state: 'enroute', launched: false }, T22 = s => ({ title: '6× Ту-22М3', base: 'Оленья', state: s, launched: true });
+const H = '🚀 <b>Пуски крилатих ракет зі стратегічної авіації</b>\n\n🛩 5× Ту-160 — з аеродрому Українка\n📍 У повітрі\n\n🛩 6× Ту-22М3 — з аеродрому Оленья\n🚀 Пуски з рубежу: Брянський';
+let r = stratKind([{ k: 'launch', ts: N - 43 * m }], [T160, T22('rtb')], N); t('хибний пост 23:55: старий пуск, борти вже повертаються → мовчимо', r.kind === null);
+r = stratKind([{ k: 'launch', ts: N - 43 * m }], [T160, T22('launch')], N); t('старий пуск після перезапуску → мовчимо', r.kind === null);
+r = stratKind([{ k: 'launch', ts: N - 2 * m }], [T160, T22('rtb')], N); t('пуск, а бортів на рубежі нема → мовчимо', r.kind === null);
+r = stratKind([{ k: 'launch', ts: N - m }], [T160, T22('launch')], N); t('свіжий пуск Ту-22М3 → пост', r.kind === 'launch');
+let x = stratText(H, r.kind, r.act, [T160, T22('launch')]); t('заголовок — Х-22 / Х-32, не «стратегічна авіація»', /^🚀 <b>Пуски Х-22/.test(x) && !/крилатих ракет зі/.test(x)); t('Ту-160 — «пусків не було»', /пусків не було: 5× Ту-160/.test(x) && !/Українка/.test(x) && /Брянський/.test(x));
+const L = { ...T160, state: 'launch', launched: true }; r = stratKind([{ k: 'launch', ts: N - m }], [L, T22('rtb')], N); x = stratText(H, r.kind, r.act, [L, T22('rtb')]); t('справжній пуск з Ту-160 → пост зі звичайним заголовком', r.kind === 'launch' && /зі стратегічної авіації/.test(x) && /Українка/.test(x) && !/Оленья/.test(x));
+r = stratKind([{ k: 'etaBorder', ts: N - m }], [T160, T22('launch')], N); t('підліт КР без пуску зі стратегів → мовчимо', r.kind === null);
+r = stratKind([{ k: 'etaBorder', ts: N - m }], [{ ...L, state: 'rtb' }], N); t('підліт КР після пуску Ту-160 → пост', r.kind === 'launch');
+r = stratKind([{ k: 'maneuver', ts: N - m }, { k: 'takeoff', ts: N - 60 * m }], [T160, { ...T22('maneuver'), launched: false }], N); t('маневр → маневр', r.kind === 'maneuver');
+r = stratKind([{ k: 'takeoff', ts: N - 60 * m }], [T160], N); t('виліт — як було', r.kind === 'takeoff' && r.act === null); r = stratKind([{ k: 'rtb', ts: N - m }], [T22('rtb')], N); t('повернення — як було', r.kind === 'rtb');
+console.log('Усього', ok + bad, 'помилок', bad); process.exit(bad ? 1 : 0);
