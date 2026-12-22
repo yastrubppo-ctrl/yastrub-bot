@@ -891,8 +891,13 @@ function pushState() {
     if (!sh('git status --porcelain state/').trim()) return;
     sh('git add state/ && git commit -q -m "state: update kab.json"');
     const br = process.env.GITHUB_REF_NAME || 'main';
-    try { sh('git pull -q --rebase --autostash origin ' + br); } catch (e) {}
-    sh('git push -q origin HEAD:' + br);
+    try { sh('git pull -q --rebase --autostash origin ' + br); sh('git push -q origin HEAD:' + br); }
+    catch (e) {   // злиття застрягло (у репозиторій хтось закомітив): беремо свіжу гілку й кладемо зверху свій стан — він найновіший
+      try { sh('git rebase --abort'); } catch (e2) {}
+      saveState();
+      sh('git fetch -q origin ' + br); sh('git reset -q FETCH_HEAD'); sh("git checkout -q -- . ':(exclude)state'");
+      sh('git add state/ && (git diff --cached --quiet || git commit -q -m "state: update kab.json")'); sh('git push -q origin HEAD:' + br);
+    }
     console.log('стан збережено в репозиторій');
   } catch (e) { console.log('::warning::стан не збережено: ' + one(e && e.message)); }
 }
