@@ -200,7 +200,7 @@ const readNews = () => page.evaluate(() => {
       return (d.body.textContent || '').replace(/[ \t]+/g, ' ').trim();
     } catch (e) { return String(h || '').replace(/<[^>]*>/g, ' '); }
   };
-  return arr.map(n => ({ id: String(n.id != null ? n.id : (n.url || '')), date: n.date || null, text: strip(n.text) })).filter(n => n.text);
+  return arr.map(n => ({ id: String(n.id != null ? n.id : (n.url || '')), date: n.date || null, ch: ((String(n.url || n.id || '').match(/t\.me\/(?:s\/)?([A-Za-z0-9_]+)/) || [])[1] || String(n.channel || n.channelTitle || '')), text: strip(n.text) })).filter(n => n.text);
 });
 // одна передача: читає стрічку й шле нове. Балістика — окремим повідомленням і без очікування (лише пауза BALLISTIC_MIN між повідомленнями),
 // пуски БпЛА/доставка — не частіше ніж раз на LAUNCH_MIN. Те, що не встигло піти через паузу, повернеться на наступній передачі (поки новина свіжа).

@@ -597,9 +597,22 @@ export function formatEvents(events, footerHtml) {
 // raw: [{ id, date, text }]; state.news.sent: { [key]: { t, g } }
 // Повертає { events, stamps:[[key,{t,g}]], stats }. Нічого не змінює у state.
 const TTL_MIN = { drone: 45, launch: 45, threat: 60, delivery: 180 };
+// «Пуск балістики» — лише коли про нього пишуть щонайменше ДВА різні канали за 5 хв (або Повітряні Сили). Один канал часто поспішає:
+// «Київ: балістика з Брянської» → за хвилину «працює ворожа ППО». Якщо вже двоє пишуть, що це робота ворожої ППО, — треба чотири.
+// Непідтверджене не публікуємо й не запам'ятовуємо: щойно напише ще хтось, воно вийде на наступній передачі (за кілька секунд).
+const ENEMY_AD_RE = /(?:працю|робот|работ)\p{L}*\s+(?:\p{L}+\s+){0,3}(?:ппо|пво|пеп\p{L}*|пев\p{L}*|пэв\p{L}*)(?![\p{L}])|в\s+режимі\s+(?:ппо|пев\p{L}*)|без\s+(?:пусків|швидкісних)/u;
+export function confirmLaunches(events, enemyAd = new Set()) {
+  const L = events.filter(e => e.kind === 'ballistic' && e.status === 'launch' && e._ch);
+  const ok = e => {
+    if (/kpszsu|повітрян\p{L}*\s+сил/u.test(e._ch)) return true;
+    const same = L.filter(x => Math.abs(x._ts - e._ts) <= 5 * 60000 && (x.regionId === e.regionId || !x.regionId || !e.regionId || String(x.region || '').includes('напрямок') || String(e.region || '').includes('напрямок')));
+    return new Set(same.map(x => x._ch)).size >= (enemyAd.size >= 2 ? 4 : 2);
+  };
+  return events.filter(e => !(e.kind === 'ballistic' && e.status === 'launch' && e._ch) || ok(e));
+}
 export function pickNewEvents(raw, state, now, { maxAgeMin = 20 } = {}) {
   const sent = (state && state.news && state.news.sent) || {};
-  const stats = { total: raw.length, fresh: 0, noDate: 0, parsed: 0 };
+  const stats = { total: raw.length, fresh: 0, noDate: 0, parsed: 0 }, enemyAd = new Set();
   const events = [];
   for (const n of raw) {
     const ts = Date.parse(n.date);
@@ -607,10 +620,12 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20 } = {}) {
     if (now - ts > maxAgeMin * 60000 || ts - now > 10 * 60000) continue;
     stats.fresh++;
     const ev = parseNews(n.text);
+    if (n.ch) ev.forEach(e => { e._ch = String(n.ch).toLowerCase(); e._ts = ts; });
+    if (n.ch && ENEMY_AD_RE.test(norm(n.text)) && now - ts < 6 * 60000) enemyAd.add(String(n.ch).toLowerCase());
     stats.parsed += ev.length;
     events.push(...ev);
   }
-  const merged = mergeEvents(events);
+  const merged = mergeEvents(confirmLaunches(events, enemyAd));
   const out = [], stamps = [];
   for (const e of merged) {
     const ttl = (e.kind === 'drone' ? TTL_MIN.drone : TTL_MIN[e.status] || 60) * 60000;
