@@ -615,6 +615,22 @@ export function confirmLaunches(events, enemyAd = new Set()) {
 // Балістика — лише з цих двох каналів (як на мапі): решта пише «попередньо є виходи», «угроза / пуск» ще на етапі загрози.
 // mapLaunch: «Пуск» з новин не публікуємо взагалі — про ракету пише ballSimPass, коли вона справді з'явилась на мапі.
 export const BALL_CH = new Set(['kyiv_airdef', 'eradarrua']);
+// Відбій загрози балістики: «Відбій загрози застосування балістичного озброєння [з півночі]», «відбій ракетної», «відбій загрози». dir: n — північ, s — південь, порожньо — усюди
+export function ballOffIn(text, ch) {
+  ch = String(ch || '').toLowerCase(); if (!/^(?:kyiv_airdef|eradarrua|kpszsu)$/.test(ch)) return null;
+  let r = null;
+  String(text || '').toLowerCase().replace(/<br\s*\/?>/g, '\n').replace(/<[^>]*>/g, ' ').split(/\n+|(?<=[.!?…])\s+/u).forEach(q => {
+    if (!/(?:^|[^\p{L}])(?:відбій|отбой)(?![\p{L}])/u.test(q) || q.length > 160) return;
+    if (/\?|(?:^|[^\p{L}])(?:буде|будет|очіку\p{L}*|чека\p{L}*|ожида\p{L}*|дай|дайте|давай\p{L}*|дава\p{L}*|клац\p{L}*|скоро|коли|якщо|щоб|зара|зараз|рано|не|без|до)(?![\p{L}])/u.test(q)) return;   // «буде відбій», «дай відбій», «не давали» — ще не відбій
+    const bal = /балісти|балисти|швидкісн|скоростн|іскандер|искандер|циркон|кинджал|(?:^|[^\p{L}])ракетн\p{L}*/u.test(q), bare = ch !== 'kpszsu' && /^[^\p{L}]*(?:відбій|отбой)(?:\s+(?:загроз|угроз)\p{L}*)?[^\p{L}]*$/u.test(q);
+    if (!bal && !bare) return;
+    if (/(?:для|у|в|на|по)\s+\p{L}+(?:щин|ччин|ськ|цьк)\p{L}*/u.test(q)) return;   // відбій лише для однієї області
+    const d = /північ|півноч|север|брянськ|брянщ|курськ|курщ|воронеж/u.test(q) ? 'n' : /півдн|південн|(?:^|[^\p{L}])юг|крим/u.test(q) ? 's' : '';
+    if (!r || !d) r = { dir: r && r.dir !== d ? '' : d };
+  });
+  return r;
+}
+const southE = e => /crimea|krasnodar/.test(e.regionId || '') || /крим|півден|море|краснодар/iu.test(e.region || '');
 export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = false } = {}) {
   const sent = (state && state.news && state.news.sent) || {};
   const stats = { total: raw.length, fresh: 0, noDate: 0, parsed: 0 }, enemyAd = new Set();
@@ -633,7 +649,10 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
     stats.parsed += ev.length;
     events.push(...ev);
   }
-  const merged = mergeEvents(confirmLaunches(events, enemyAd));
+  // після відбою загроза, про яку писали раніше, вже не актуальна
+  const offs = raw.map(n => { const o = n.ch && ballOffIn(n.text, n.ch), ts = Date.parse(n.date); return o && ts <= now + 60000 && now - ts < 3 * 3600000 ? { ts, dir: o.dir } : null; }).filter(Boolean);
+  const over = e => e.kind === 'ballistic' && e._ts && offs.some(o => o.ts > e._ts && (!o.dir || (o.dir === 's') === southE(e)));
+  const merged = mergeEvents(confirmLaunches(events.filter(e => !over(e)), enemyAd));
   const out = [], stamps = [];
   for (const e of merged) {
     const ttl = (e.kind === 'drone' ? TTL_MIN.drone : TTL_MIN[e.status] || 60) * 60000;
@@ -648,7 +667,7 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
     out.push(e);
     stamps.push([e.key, { t: now, g: e.groups || 0, m: mis, c: e.count || 0, p: e.possible ? 1 : 0 }]);
   }
-  return { events: out, stamps, stats, active: merged };
+  return { events: out, stamps, stats, active: merged, off: offs.filter(o => !o.dir).reduce((a, o) => Math.max(a, o.ts), 0) };
 }
 
 // ── Тригери для карти: що саме підсвітити блимаючим квадратиком ──
