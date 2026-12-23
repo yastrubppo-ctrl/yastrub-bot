@@ -23,6 +23,7 @@ const NEWS_LAUNCHES = process.env.NEWS_LAUNCHES !== '0';                 // NEWS
 const NEWS_MAX_AGE_MIN = Number(process.env.NEWS_MAX_AGE_MIN || 20);     // беремо новини не старші за стільки хвилин
 const WAIT_MS = Number(process.env.WAIT_MS || 25000);
 const HOOKS_TIMEOUT_MS = Number(process.env.HOOKS_TIMEOUT_MS || 60000);   // скільки чекати, поки сайт віддасть функції бота
+const MISSILE_POSTS = process.env.MISSILE_POSTS === '1';   // пости про ракети й балістику ВИМКНЕНО (рішення власника); MISSILE_POSTS=1 повертає
 const BALLISTIC_THREAT_BLINK = process.env.BALLISTIC_THREAT_BLINK !== '0'; // червоні квадрати і для «загрози балістики», не лише для пусків
 const ALERTS_LAYER = process.env.ALERTS_LAYER === '1';                       // за замовчуванням тривог на скрінах НЕМАЄ (заважають бачити цілі); ALERTS_LAYER=1 — увімкнути
 const ALERT_OPACITY = Math.min(100, Math.max(10, Number(process.env.ALERT_OPACITY || 40)));   // «Відображення → Насиченість тривог», % (повзунок на сайті: 20–100)
@@ -233,6 +234,10 @@ async function newsPass(label) {
       (e.status === 'launch' && seen[canon(e)] && seen[canon(e)].s === 'launch' && now - seen[canon(e)].t < 5 * 60000));
     const gone = pick.events.filter(drop);
     if (gone.length) { console.log('Балістика: повтор, не шлю —', gone.map(e => e.status + ' ' + e.region).join(', ')); gone.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); pick.events = pick.events.filter(e => !gone.includes(e)); }
+  }
+  if (!MISSILE_POSTS) {
+    pick.events.filter(e => e.kind === 'ballistic').forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; });
+    pick.events = pick.events.filter(e => e.kind !== 'ballistic');
   }
   const channels = [
     ['ballistic', 'балістика', pick.events.filter(e => e.kind === 'ballistic')],
@@ -488,6 +493,7 @@ const BSIM = process.env.BSIM !== '0';
 const BALL_TY = { iskander: 1, kn23: 1, ballistic: 1, s400: 1, zircon: 1, oreshnik: 1 };
 function plRak(n) { n = Math.abs(n) % 100; const d = n % 10; return n > 10 && n < 20 ? 'ракет' : d === 1 ? 'ракета' : d >= 2 && d <= 4 ? 'ракети' : 'ракет'; }
 async function ballSimPass() {
+  if (!MISSILE_POSTS) return;
   if (!BSIM) return;
   const list = await page.evaluate(() => {
     const B = window.BallSim; if (!B || !B.list || !B._h) return null;
@@ -537,6 +543,7 @@ async function bsimTargets() {
 // Нова ціль = кількість балістичних цілей зросла. Перша — миттєво; наступні, що з'явились протягом BALLISTIC_MIN, йдуть одним повідомленням.
 let ballSeen = 0;
 async function ballisticLivePass() {
+  if (!MISSILE_POSTS) return;
   const r = await page.evaluate(() => window.__tgBuild('ballistic'));
   if (!r.n) { ballSeen = 0; return; }
   if (r.n <= ballSeen) { ballSeen = r.n; return; }          // нових цілей нема (або частина вже зникла)
@@ -548,6 +555,7 @@ async function ballisticLivePass() {
 
 // зведення по категорії цілей на карті: 'missile' (ракети, раз на MISSILE_MIN) і 'drone' (загальна ситуація по БпЛА, раз на SITUATION_MIN)
 async function summaryPass(key, cat, label) {
+  if (cat === 'missile' && !MISSILE_POSTS) return;
   if (!due(key)) return;
   const r = await page.evaluate(c => window.__tgBuild(c), cat);
   console.log(`${label}: цілей ${r.n} | відсічено: ТОТ ${r.skippedOcc}, поза Україною ${r.skippedOutside}, літаки ${r.skippedPlanes} | DeepState: ${r.occReady}`);
@@ -610,11 +618,13 @@ async function stratPass() {
     else if (e.k === 'summary') state.strat.sumAt = now;
     saveState();
   }
+  if (!MISSILE_POSTS) (st.events || []).forEach(e => { if ((e.k === 'launch' || e.k === 'etaBorder') && !state.strat.sent[e.key]) state.strat.sent[e.key] = now; });   // пуски ракет зі стратегів — теж не постимо
   const fresh = (st.events || []).filter(e => !AIR[e.k] && !state.strat.sent[e.key] && now - e.ts < 3 * 3600000);
   // «живі» групи — ті, про які є новини (розрахункове «повертаються» не рахується)
   const live = st.groups.filter(g => !g.auto && g.state !== 'gone');
   const launched = st.groups.some(g => g.launched);
   let { kind, act } = stratKind(fresh, st.groups.filter(g => g.state !== 'gone'), now);
+  if (kind === 'launch' && !MISSILE_POSTS) kind = null;
   // «виліт» — одразу лише для НОВОЇ групи (новий аеродром за 12 год). «Ще 3 борти» / уточнення тієї самої групи — у звичайне оновлення (раз на STRAT_MIN)
   if (kind === 'takeoff') {
     state.strat.tkBase = Object.fromEntries(Object.entries(state.strat.tkBase || {}).filter(([, t]) => now - t < 12 * 3600000));
