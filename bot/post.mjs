@@ -1,3 +1,4 @@
+import { ballPlan, ballText } from './ball-post.mjs';
 import { stratKind, stratText } from './strat-kind.mjs';
 import { archivePass } from './archive.mjs';
 import { chromium } from 'playwright';
@@ -23,7 +24,8 @@ const NEWS_LAUNCHES = process.env.NEWS_LAUNCHES !== '0';                 // NEWS
 const NEWS_MAX_AGE_MIN = Number(process.env.NEWS_MAX_AGE_MIN || 20);     // беремо новини не старші за стільки хвилин
 const WAIT_MS = Number(process.env.WAIT_MS || 25000);
 const HOOKS_TIMEOUT_MS = Number(process.env.HOOKS_TIMEOUT_MS || 60000);   // скільки чекати, поки сайт віддасть функції бота
-const MISSILE_POSTS = process.env.MISSILE_POSTS === '1';   // пости про ракети й балістику ВИМКНЕНО (рішення власника); MISSILE_POSTS=1 повертає
+const MISSILE_POSTS = process.env.MISSILE_POSTS === '1';   // пости про крилаті ракети ВИМКНЕНО (рішення власника); MISSILE_POSTS=1 повертає
+const BALL_POSTS = process.env.BALL_POSTS !== '0';          // пости про балістику (ball-post.mjs): лише ракети, що вже на мапі; BALL_POSTS=0 вимикає
 const BALLISTIC_THREAT_BLINK = process.env.BALLISTIC_THREAT_BLINK !== '0'; // червоні квадрати і для «загрози балістики», не лише для пусків
 const ALERTS_LAYER = process.env.ALERTS_LAYER === '1';                       // за замовчуванням тривог на скрінах НЕМАЄ (заважають бачити цілі); ALERTS_LAYER=1 — увімкнути
 const ALERT_OPACITY = Math.min(100, Math.max(10, Number(process.env.ALERT_OPACITY || 40)));   // «Відображення → Насиченість тривог», % (повзунок на сайті: 20–100)
@@ -114,7 +116,7 @@ function saveState() {
   for (const k of Object.keys(state.boom.sent)) if (now - state.boom.sent[k] > 24 * 3600000) delete state.boom.sent[k];
   for (const k of Object.keys(state.appr)) if (now - state.appr[k] > 6 * 3600000) delete state.appr[k];
   for (const k of Object.keys(state.donate.sent)) if (now - state.donate.sent[k] > 3 * 864e5) delete state.donate.sent[k];
-  for (const k of Object.keys(state.bsim.sent)) if (now - state.bsim.sent[k] > 6 * 3600000) { delete state.bsim.sent[k]; delete state.bsim.tg[k]; }
+  for (const k of Object.keys(state.bsim.sent)) if (now - state.bsim.sent[k] > 6 * 3600000) { delete state.bsim.sent[k]; if (state.bsim.tg) delete state.bsim.tg[k]; }
   fs.mkdirSync(new URL('../state/', import.meta.url), { recursive: true });
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1));
 }
@@ -125,6 +127,11 @@ async function sendText(html) {
   body.append('disable_web_page_preview', 'true');
   body.append('text', html);
   return api('sendMessage', body);
+}
+async function editText(id, html) {
+  const body = new FormData();
+  for (const [k, v] of Object.entries({ chat_id: TG_CHAT_ID, message_id: id, parse_mode: 'HTML', disable_web_page_preview: 'true', text: html, reply_markup: KB })) body.append(k, String(v));
+  return api('editMessageText', body);
 }
 
 const browser = await chromium.launch({ args: ['--no-sandbox'] });
@@ -236,8 +243,10 @@ async function newsPass(label) {
     if (gone.length) { console.log('Балістика: повтор, не шлю —', gone.map(e => e.status + ' ' + e.region).join(', ')); gone.forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; }); pick.events = pick.events.filter(e => !gone.includes(e)); }
   }
   if (!MISSILE_POSTS) {
-    pick.events.filter(e => e.kind === 'ballistic').forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; });
-    pick.events = pick.events.filter(e => e.kind !== 'ballistic');
+    // з новин — лише «загроза балістики»; пуски пише ballSimPass з мапи. Щойно був пост про ракету — загрозу не дописуємо
+    const quiet = e => e.kind === 'ballistic' && (!BALL_POSTS || e.status !== 'threat' || Date.now() - (state.bsim.last || 0) < 15 * 60000 || ((e.missiles || []).length && e.missiles.every(m => m === 'Іскандер-К')));
+    pick.events.filter(quiet).forEach(e => { const st = pick.stamps.find(([k]) => k === e.key); if (st) state.news.sent[st[0]] = st[1]; });
+    pick.events = pick.events.filter(e => !quiet(e));
   }
   const channels = [
     ['ballistic', 'балістика', pick.events.filter(e => e.kind === 'ballistic')],
@@ -490,49 +499,23 @@ async function sendReport(text, shotBuf) {
 // Нова ракета → «🔴 Балістика → Київ · 2 ракети з Брянщини · ~3 хв». Ті самі ракети змінили ціль («далі на Ніжин») → «↪️ далі → Ніжин».
 // Нові, що з'явились протягом BALLISTIC_MIN після попереднього повідомлення, — одним наступним повідомленням.
 const BSIM = process.env.BSIM !== '0';
-const BALL_TY = { iskander: 1, kn23: 1, ballistic: 1, s400: 1, zircon: 1, oreshnik: 1 };
-function plRak(n) { n = Math.abs(n) % 100; const d = n % 10; return n > 10 && n < 20 ? 'ракет' : d === 1 ? 'ракета' : d >= 2 && d <= 4 ? 'ракети' : 'ракет'; }
 async function ballSimPass() {
-  if (!MISSILE_POSTS) return;
-  if (!BSIM) return;
+  if (!BALL_POSTS || !BSIM) return;
   const list = await page.evaluate(() => {
     const B = window.BallSim; if (!B || !B.list || !B._h) return null;
     return B.list().filter(x => x && !x.gone && !x.hit && x.tg && x.tg.ll && x.p).map(x => {
       const km = B._h.dist(x.p, x.tg.ll);
-      return { h: String(x.hid || x.id), ty: x.ty, tn: x.tn, s: x.src && x.src.n, g: x.tg.n, eta: x.v > 0 ? km / x.v : null };
+      return { h: String(x.hid || x.id), ty: x.ty, tn: x.tn, s: x.src && x.src.n, g: x.tg.n, ll: x.tg.ll, eta: x.v > 0 ? km / x.v : null };
     });
   });
   if (!list || !list.length) return;
-  const S = state.bsim, now = Date.now();
-  const fresh = list.filter(x => !S.sent[x.h]), moved = list.filter(x => S.sent[x.h] && S.tg[x.h] && S.tg[x.h] !== x.g && (x.eta == null || x.eta > 20));
-  if (!fresh.length && !moved.length) return;
-  if (now - (S.last || 0) < BALLISTIC_MIN * 60000) return;            // пауза між повідомленнями — нові підуть наступним
-  const esc = v => String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  const mm = e => e == null ? '' : e < 60 ? ' · <b>&lt;1 хв</b>' : ' · ~' + Math.round(e / 60) + ' хв';
-  const groups = new Map();
-  fresh.forEach(x => { const k = x.g + '|' + x.tn + '|' + (x.s || ''); const g = groups.get(k) || { g: x.g, tn: x.tn, ty: x.ty, s: x.s, n: 0, eta: Infinity }; g.n++; if (x.eta != null) g.eta = Math.min(g.eta, x.eta); groups.set(k, g); });
-  const gs = [...groups.values()].sort((a, b) => a.eta - b.eta);
-  const kind = g => BALL_TY[g.ty] ? 'Балістика' : g.tn;
-  const model = g => BALL_TY[g.ty] && g.ty !== 'ballistic' ? ' ' + g.tn : '';
-  // «з Брянщини», «з Криму»; рубежі Ту-22М3 / МіГ-31К — без «звідки» (і так зрозуміло з типу ракети)
-  const fromS = n => { n = String(n || '').replace(/\s*\(.*\)\s*$/, '').trim(); if (!n || /рубіж|носі/i.test(n)) return '';
-    const g = /щина$/.test(n) ? n.replace(/щина$/, 'щини') : /ина$/.test(n) ? n.replace(/ина$/, 'ини') : /ія$/.test(n) ? n.replace(/ія$/, 'ії') : /а$/.test(n) ? n.replace(/а$/, 'и') : n === 'Крим' ? 'Криму' : /[бвгджзклмнпрстфхцчшщ]$/.test(n) ? n + 'а' : n;
-    return ' з ' + esc(g); };
-  const lines = [];
-  if (gs.length === 1) {
-    const g = gs[0];
-    lines.push('🔴 <b>' + esc(kind(g)) + ' → ' + esc(g.g) + '</b>');
-    lines.push(g.n + ' ' + plRak(g.n) + esc(model(g)) + fromS(g.s) + mm(isFinite(g.eta) ? g.eta : null));
-  } else if (gs.length) {
-    lines.push('🔴 <b>' + (gs.every(g => BALL_TY[g.ty]) ? 'Балістика' : 'Ракети') + '</b>');
-    gs.forEach(g => lines.push('→ <b>' + esc(g.g) + '</b> — ' + g.n + ' ' + plRak(g.n) + (gs.some(o => o.tn !== g.tn) ? ' (' + esc(g.tn) + ')' : '') + mm(isFinite(g.eta) ? g.eta : null)));
+  const S = state.bsim; S.wv = S.wv || {};
+  for (const { w, edit } of ballPlan(list, S.wv, Date.now())) {
+    const html = ballText(w) + (footerHtml ? '\n\n' + footerHtml : '');
+    const res = edit ? await editText(w.mid, html) : await sendText(html);
+    console.log(`Балістика: ${edit ? 'доповнено' : 'пост'} → ${w.g}, ракет ${w.n}`, JSON.stringify(res).slice(0, 120));
+    if (res.ok && !edit) { w.mid = res.result && res.result.message_id; S.last = Date.now(); saveState(); }
   }
-  const mv = new Map(); moved.forEach(x => { const g = mv.get(x.g) || { g: x.g, n: 0, eta: Infinity }; g.n++; if (x.eta != null) g.eta = Math.min(g.eta, x.eta); mv.set(x.g, g); });
-  if (mv.size) { if (lines.length) lines.push(''); [...mv.values()].forEach(g => lines.push('↪️ Далі → <b>' + esc(g.g) + '</b>' + (g.n > 1 ? ' (' + g.n + ')' : '') + mm(isFinite(g.eta) ? g.eta : null))); }
-  if (fresh.length) lines.push('', 'Будьте в укритті 🙏');
-  const res = await sendText(lines.join('\n') + (footerHtml ? '\n\n' + footerHtml : ''));
-  console.log(`Ракети Яструба: нових ${fresh.length}, далі ${moved.length}`, JSON.stringify(res).slice(0, 120));
-  if (res.ok) { list.forEach(x => { if (!S.sent[x.h]) S.sent[x.h] = now; S.tg[x.h] = x.g; }); S.last = now; saveState(); }
 }
 // цілі, про які вже повідомили ракети Яструба (щоб «Пуск балістики … → Київ» з новин не дублював)
 async function bsimTargets() {
