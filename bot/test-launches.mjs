@@ -189,3 +189,10 @@ ok('доставку без місця не публікуємо, з місце�
   const T = 'В канал писати не буду, підвозять балістику. А в Воронеж взагалі цілий ІЛ76 прилетів з вантажем.';
   assert.equal(run(T).length, 1); assert.equal(P(T), 0); assert.equal(P('Доставили 40 шахедів на Курськ'), 1);
 });
+ok('одна партія балістики з чотирьох каналів → один пост і +8 в обліку', () => {
+  const at = Date.now(), T = ['Доставлено 8 балістичних ракет в Ростовську область (Таганрог, Міллєрово).', 'Доставлено 8 Балістичних ракет в Таганрог/Міллерово❗️', '‼️ Ворог здійснив доставку до 8 балістичних ракет поки було перемирʼя.', 'Доставлено 8 балістичних ракет в Міллерово'];
+  const R = T.map((text, i) => ({ id: String(i), ch: 'c' + i, text, date: new Date(at - 60000 + i).toISOString() })), sent = {}; let posts = 0;
+  for (const r of R) { const o = pickNewEvents([r], { news: { sent } }, at); posts += o.events.length; o.stamps.forEach(([k, v]) => { sent[k] = v; }); }
+  assert.equal(posts, 1);
+  assert.equal(Object.values(aggregateDeliveries(R, { now: at }).bySite).flatMap(s => Object.values(s.days)).reduce((a, d) => a + (d.ballistic || 0) + (d.ballisticEst || 0), 0), 8);
+});

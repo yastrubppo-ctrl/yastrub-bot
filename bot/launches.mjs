@@ -5,7 +5,7 @@
 const SITES = [
   { id: 'akhtarsk',  name: 'Приморсько-Ахтарськ', region: 'Краснодарський край', re: /приморс\p{L}*[-\s]?ахтар|прим[-.\s]?ахтар|ахтарс|ахтарк/u },
   { id: 'kursk',     name: 'Курськ',              region: 'Курська обл.',        re: /курськ|курск|курщин|халін|халин/u },
-  { id: 'millerovo', name: 'Міллерово',           region: 'Ростовська обл.',     re: /м[іи]ллер[еоі]в/u },
+  { id: 'millerovo', name: 'Міллерово',           region: 'Ростовська обл.',     re: /м[іи]лл[еєэ]р[еоі]в/u },
   { id: 'donetsk',   name: 'Донецьк',             region: 'окупований',          re: /донецьк(?:а|у|ом|ому)?(?![\p{L}])(?!\s+обл)|донецк(?![\p{L}])/u },   // не «Донецька область»
   { id: 'gvard',     name: 'Гвардійське',         region: 'Крим',                re: /гвард[іие][йи]с[ь]?к/u },
   { id: 'chauda',    name: 'Чауда',               region: 'Крим',                re: /чауд/u },
@@ -53,7 +53,7 @@ const REGIONS = [
   { id: 'voronezh',  name: 'Воронезька область',    re: /воронеж|воронез/u },
   { id: 'belgorod',  name: 'Бєлгородська область',  re: /[бб][єе]лгород/u },
   { id: 'taganrog',  name: 'Ростовська область (Таганрог)', re: /таганрог/u },   // до загального «Ростов»
-  { id: 'taganrog',  name: 'Ростовська область',    re: /ростов|м[іи]ллер[оеі]в|морозовськ|морозовск|каменськ-?\s?шахт|каменск-?\s?шахт/u },              // на карті один маркер — Таганрог
+  { id: 'taganrog',  name: 'Ростовська область',    re: /ростов|м[іи]лл[еєэ]р[оеі]в|морозовськ|морозовск|каменськ-?\s?шахт|каменск-?\s?шахт/u },              // на карті один маркер — Таганрог
   { id: 'krasnodar', name: 'Краснодарський край',   re: /краснодар|[єе][йи]ськ|ейск|ахтарськ|ахтарск/u },
   { id: 'astrakhan', name: 'Астраханська область (Капустін Яр)', re: /астрахан|капуст[іи]н/u },
   { id: 'crimea',    name: 'Крим',                  re: /(?:^|[^\p{L}])крим|(?:^|[^\p{L}])крым/u },
@@ -208,6 +208,8 @@ function parseDelivery(clause, t, { ball, drone }) {
   const base = { kind: 'delivery', status: 'delivery', cargo, transport, missiles, count, unitWagons, unitTrains, model, jet };
   // Доставка працює ТІЛЬКИ на пускові локації (SITES) та їхні регіони. Усе інше — відкидаємо.
   const sites = siteIn(t).filter(s => !NO_DELIVERY.has(s.id));
+  // «8 балістичних у Таганрог/Міллерово» — одна партія в Ростовську область, а не дві по 8
+  if (ball && sites.length === 1 && sites[0].id === 'millerovo' && /таганрог/u.test(t)) return [{ ...base, site: { id: null, name: 'Ростовська область (Таганрог, Міллерово)', region: null }, region: 'Ростовська область', regionId: 'taganrog' }];
   if (sites.length) return sites.map(site => ({ ...base, site, region: site.region }));
   const ro = regionObjIn(t);
   if (ro) {
@@ -492,7 +494,7 @@ export function mergeEvents(list) {
   const m = new Map();
   for (const e of list) {
     const key = e.kind === 'drone' ? `drone|${e.site.id || e.site.name}` + (e.droneType === 'banderol' ? '|banderol' : '')
-      : e.kind === 'delivery' ? `deliv|${e.site.id || e.site.name}`
+      : e.kind === 'delivery' ? (e.cargo.includes('ballistic') && (e.regionId === 'taganrog' || e.site.id === 'millerovo') ? 'deliv|ball|taganrog' : `deliv|${e.site.id || e.site.name}`)   // балістика в Ростовську: Таганрог, Міллерово чи просто область — одна партія
       : `bal|${e.status}|${e.region || 'any'}`;
     const o = m.get(key);
     if (!o) { m.set(key, { ...e, key }); continue; }
@@ -765,13 +767,17 @@ export function aggregateDeliveries(raw, { now = Date.now(), days = 7 } = {}) {
   const bySite = {}, groups = new Map();
   const site = id => bySite[id] || (bySite[id] = { days: {}, transports: [], models: [], lastTs: 0, lastDelta: 0 });
   const add = (id, day, metric, n) => { const d = site(id).days[day] || (site(id).days[day] = {}); d[metric] = (d[metric] || 0) + n; };
+  const kindOf = ev => (ev.cargo || []).includes('shahed') ? 'drone' : (ev.cargo || []).includes('ballistic') ? 'ballistic' : 'missile', placed = new Set();
+  for (const it of items) {
+    it.ev = parseNews(it.text).filter(ev => ev.kind === 'delivery');
+    for (const ev of it.ev) { const tg = deliveryTargets(ev); if (tg && tg.key !== 'pool') placed.add(kyivDay(it.ts) + '|' + kindOf(ev) + '|' + ev.count); }
+  }
   for (const it of items) {
     const day = kyivDay(it.ts);
-    for (const ev of parseNews(it.text)) {
-      if (ev.kind !== 'delivery') continue;
+    for (const ev of it.ev) {
       const tg = deliveryTargets(ev);
       if (!tg) continue;
-      const kind = (ev.cargo || []).includes('shahed') ? 'drone' : (ev.cargo || []).includes('ballistic') ? 'ballistic' : 'missile';
+      const kind = kindOf(ev);
       const unit = ev.unitWagons ? 'wagons' : ev.unitTrains ? 'trains' : 'items';
       const metric = unit === 'items' ? kind : unit;
       if (tg.key !== 'pool') for (const id of tg.ids) {
@@ -781,7 +787,8 @@ export function aggregateDeliveries(raw, { now = Date.now(), days = 7 } = {}) {
         s.lastTs = Math.max(s.lastTs, it.ts);
       }
       if (ev.count == null) continue;
-      const gk = day + '|' + metric + '|' + tg.key;
+      if (tg.key === 'pool' && placed.has(day + '|' + kind + '|' + ev.count)) continue;   // без місця, але той самий обсяг того дня вже є з місцем — повтор
+      const gk = day + '|' + metric + '|' + (tg.key === 'millerovo' ? 'taganrog' : tg.key);   // Міллерово = Ростовська область
       // кожна доставка — ПЛЮС (довезли 130 → +130); той самий обсяг того ж дня від іншого каналу — повтор, не рахуємо
       if ((metric === 'ballistic' && ev.count > 80) || (metric === 'missile' && ev.count > 120) || (metric === 'drone' && ev.count > 1000)) continue;   // нереальні числа (запаси/річні підсумки) — не доставка
       const g = groups.get(gk) || { seen: new Set(), max: 0 };
