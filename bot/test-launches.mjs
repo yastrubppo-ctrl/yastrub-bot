@@ -184,3 +184,8 @@ const R = [N('1', 'monitorwar', '❗️ Загроза балістики з Б�
 ok('23.12, 01:25: загроза з Брянська, пуску не було → лише загроза', () => { assert.equal(B(R, { mapLaunch: true }), 'threat'); assert.equal(B(R), 'threat'); });
 ok('mapLaunch: пуск з новин не публікуємо — про ракету пише мапа', () => assert.equal(B([N('1', 'kyiv_airdef', 'Пуск балістики з Брянська!'), N('2', 'eRadarrua', 'Балістика з Брянська на Київ')], { mapLaunch: true }), '')); }
 console.log('Усього перевірок:', n);
+ok('доставку без місця не публікуємо, з місцем — так', () => {
+  const at = Date.now(), P = text => pickNewEvents([{ id: '1', ch: 'x', text, date: new Date(at - 60000).toISOString() }], {}, at).events.filter(e => e.kind === 'delivery').length;
+  const T = 'В канал писати не буду, підвозять балістику. А в Воронеж взагалі цілий ІЛ76 прилетів з вантажем.';
+  assert.equal(run(T).length, 1); assert.equal(P(T), 0); assert.equal(P('Доставили 40 шахедів на Курськ'), 1);
+});

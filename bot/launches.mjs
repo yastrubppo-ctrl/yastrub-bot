@@ -655,6 +655,7 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
   const merged = mergeEvents(confirmLaunches(events.filter(e => !over(e)), enemyAd));
   const out = [], stamps = [];
   for (const e of merged) {
+    if (e.kind === 'delivery' && e.site.name === 'місце не уточнено') continue;   // доставку без місця не публікуємо (облік запасів на сайті рахується окремо)
     const ttl = (e.kind === 'drone' ? TTL_MIN.drone : TTL_MIN[e.status] || 60) * 60000;
     const prev = sent[e.key];
     const more = (e.groups || 0) > ((prev && prev.g) || 0);
