@@ -202,3 +202,9 @@ ok('одна партія балістики з чотирьох каналів 
   assert.equal(posts, 1);
   assert.equal(Object.values(aggregateDeliveries(R, { now: at }).bySite).flatMap(s => Object.values(s.days)).reduce((a, d) => a + (d.ballistic || 0) + (d.ballisticEst || 0), 0), 8);
 });
+ok('«~500 реактивних готують до пусків з Орла» — план: число не йде до справжнього пуску', () => {
+  const at = Date.now(), P = (...T) => formatEvents(pickNewEvents(T.map((text, i) => ({ id: String(i), ch: 'c' + i, text, date: new Date(at - 60000 + i).toISOString() })), {}, at).events, '');
+  const plan = '⚠️~500 реактивних дронів готують до пусків з Орла, Курська та Воронежа';
+  assert.ok(!/500/.test(P(plan))); assert.ok(!/500/.test(P(plan, 'Реактивний з Брянщини на Житомирщину')));
+  const r = P(plan, 'Пуски 3 реактивних БпЛА з Орла'); assert.ok(/3 реактивних/.test(r) && !/500|можливі/.test(r), r);
+});

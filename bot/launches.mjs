@@ -494,7 +494,8 @@ const SUMMARY_RE = /(?:^|[^\p{L}])(?:у|в)\s+ніч\s+(?:на|з)\s|(?:^|[^\p{L
 // ── Злиття подій одного повідомлення/запуску (максимум груп, об'єднання ракет) ──
 export function mergeEvents(list) {
   const m = new Map();
-  for (const e of list) {
+  for (let e of list) {
+    if (e.kind === 'drone' && e.possible) e = { ...e, groups: null, normal: null, jetN: null, unit: 'drones' };   // «~500 реактивних готують до пусків з Орла» — план: число не дописуємо до справжнього пуску
     const key = e.kind === 'drone' ? `drone|${e.site.id || e.site.name}` + (e.droneType === 'banderol' ? '|banderol' : '')
       : e.kind === 'delivery' ? (e.cargo.includes('ballistic') && (e.regionId === 'taganrog' || e.site.id === 'millerovo') ? 'deliv|ball|taganrog' : `deliv|${e.site.id || e.site.name}`)   // балістика в Ростовську: Таганрог, Міллерово чи просто область — одна партія
       : `bal|${e.status}|${e.region || 'any'}`;
