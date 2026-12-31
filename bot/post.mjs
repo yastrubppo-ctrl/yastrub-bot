@@ -729,16 +729,17 @@ async function donatePass() {
   if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.donate.sent[key]; saveState(); }
 }
 
-// ── Разове повідомлення від адміна: state/announce.json { "id": "…", "html": "…" } — надсилається один раз ──
+// ── Разове повідомлення від адміна: state/announce.json { "id": "…", "html": "…", "mid"?: номер поста } або масив — кожне один раз ──
 async function announcePass() {
-  let a; try { a = JSON.parse(fs.readFileSync(new URL('../state/announce.json', import.meta.url), 'utf8')); } catch (e) { return; }
-  if (!a || !a.id || !a.html) return;
+  let list; try { list = [].concat(JSON.parse(fs.readFileSync(new URL('../state/announce.json', import.meta.url), 'utf8'))); } catch (e) { return; }
   state.announce = state.announce || {};
-  if (state.announce[a.id]) return;
-  state.announce[a.id] = Date.now(); saveState();
-  console.log(`Оголошення: ${a.id}`);
-  const r = await sendText(a.html + (footerHtml ? '\n\n' + footerHtml : ''));
-  if (!r.ok) { console.log(`::warning::Telegram sendMessage: ${r.description}`); delete state.announce[a.id]; saveState(); }
+  for (const a of list) {
+    if (!a || !a.id || !a.html || state.announce[a.id]) continue;
+    state.announce[a.id] = Date.now(); saveState();
+    console.log(`Оголошення: ${a.id}`);
+    const html = a.html + (footerHtml ? '\n\n' + footerHtml : ''), r = a.mid ? await editText(a.mid, html) : await sendText(html);   // mid — виправити вже опублікований пост
+    if (!r.ok) { console.log(`::warning::Telegram: ${r.description}`); if (!a.mid) { delete state.announce[a.id]; saveState(); } }
+  }
 }
 
 // ── Описи оновлень сайту (/api/upd, з ключем): новий запис — один раз, щойно збірка з ним запрацювала на сайті ──
