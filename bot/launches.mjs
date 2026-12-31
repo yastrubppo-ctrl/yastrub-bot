@@ -174,7 +174,7 @@ function applyCounts(ev, st) {
   const c = droneCounts(st);
   const jetWord = JET_W.test(st);
   let normal = c.normal, jetN = c.jet;
-  if (normal == null && jetN == null && c.unq != null) { if (jetWord) jetN = c.unq; else normal = c.unq; }   // «3 групи реактивних» → реактивні
+  if (normal == null && jetN == null && c.unq != null) { if (jetWord) jetN = c.unq; else { normal = c.unq; ev.unk = true; } }   // «3 групи реактивних» → реактивні
   // «3 групи, реактивні»: окремий сегмент лише з типом (без числа) — число з попереднього сегмента належить реактивним
   if (jetWord && normal == null && jetN == null && ev.normal != null && ev.jetN == null) { ev.jetN = ev.normal; ev.normal = null; }
   if (normal != null) ev.normal = Math.max(ev.normal || 0, normal);
@@ -182,6 +182,9 @@ function applyCounts(ev, st) {
   if (/груп/u.test(st)) ev.unit = 'groups';
   if (jetWord) ev.jet = true;
 }
+const STARTED = /(?:^|[^\p{L}])(?:пуск|запуск|запущен|запуст|стартува|стартов|старт(?![\p{L}])|випущ|випуст|пуска)/u;
+const TRANSIT = /(?:^|[^\p{L}])(?:на|в|у|повз|від|до|над|через|біля|мимо|возле)\s+(?!(?:[^.!?]{0,12}(?:аеродром|майданчик|локац))|даний|цей|данный)\p{L}{3,}|курс|район|транзит|летить|летят|летить|залет|заліт|заход|розтягн|прорв|прорив|рух(?![\p{L}])|далі/u;
+const VIA_OBL = /брянськ(?:ої|а\s+обл|у)|брянск(?:ой|ая)|брянщин|курськ(?:ої|у)|курск(?:ой|ая)|курщин|орловщин|орловськ(?:ої|у)|орловск(?:ой|ая)|б[єе]лгород|воронеж|смоленщин/u;
 const HAS_COUNT = /реактивн|звичайн|поршнев|класичн|\d{1,3}\s*(?:бпла|шахед|shahed|дрон|бандерол|banderol|груп)|(?:^|[^\p{L}\d])\d{1,3}\s*[хx×](?![\p{L}\d])/u;
 
 
@@ -307,10 +310,12 @@ export function parseNews(rawText) {
     : tr ? ('підліт ~' + tr[1] + ' хв') : null;
 
   // кліни: розділяємо за ⚠️, крапками/знаками з пробілом, переносами та «+»
-  const clauses = text.split(/\u2063+|\n|(?<!\d)\+|(?<!(?:^|\s)(?:од|обл|р-н|м|с|смт|ім|вул|ст)\.)(?<=[.!?])\s+/u).map(s => s.trim()).filter(Boolean);
+  const clauses = text.replace(/(\d)\s*гр\.?(?![\p{L}])/giu, '$1 груп').split(/\u2063+|\n|(?<!\d)\+|(?<!(?:^|\s)(?:од|обл|р-н|м|с|смт|ім|вул|ст|звч|звич)\.)(?<=[.!?])\s+/u).map(s => s.trim()).filter(Boolean);
   let lastEvs = [], ballCtx = false, ballOnly = null;   // ballOnly: «Балістика!» / «Швидкісна ціль!» окремим реченням — місце буде в наступному                                             // події останнього речення з БпЛА/БР — їм дописуємо «цілі» з наступного речення
   for (const clause of clauses) {
-    const t = norm(clause);
+    const t = norm(clause).replace(/пусков\p{L}*\s+рубеж\p{L}*/gu, ' рубіж ');   // «борти будуть на пускових рубежах в Брянській області» — літаки, а не пуск БпЛА
+    if (/накопич(?:ил|ен|ую|ує)/u.test(t) && !LAUNCH_RE.test(t) && !DELIV_RE.test(t)) continue;   // «накопичили 30 балістичних» — запас, а не пуск
+    if (/(?:^|[^\p{L}])(?:якщо|если)\s.*(?:пуск|вил[іе]т|запуск)/u.test(t)) continue;   // міркування
     if (NEG_RE.test(t)) continue;                               // «відбій», «пусків не зафіксовано»
     // «Станом на сьогодні на Брянщині в готовності ~14 Іскандер-М…», «в наявності 310 реактивних БпЛА…» — це запаси, а не пуск/загроза (облік — у stock.js на сайті)
     if (STOCK_RE.test(t) && !LAUNCH_RE.test(t)) continue;
@@ -344,6 +349,8 @@ export function parseNews(rawText) {
       }
       continue;
     }
+    // «Зафіксовано пуски з аеродрому Шаталово. / До 5х БпЛА.» — кількість наступним реченням
+    if (lastEvs.length === 1 && lastEvs[0].kind === 'drone' && lastEvs[0].normal == null && lastEvs[0].jetN == null && t.length < 45 && !siteIn(t).length && /^[^\p{L}\d]*(?:(?:до|близько|приблизно|орієнтовно|десь|около)\s+)?~?\d{1,3}\s*(?:[-–]\s*\d{1,3}\s*)?[хx×]?\s*(?:бпла|шахед|груп|од|шт|герань|звичайн|реактивн)/u.test(t)) { applyCounts(lastEvs[0], t); if (lastEvs[0].jet && lastEvs[0].normal != null && !/звичайн/u.test(t)) { lastEvs[0].jetN = lastEvs[0].normal; lastEvs[0].normal = null; } continue; }
     const isThreat = THREAT_RE.test(t);
     const isLaunch = LAUNCH_RE.test(t);
     const prevBall = ballCtx; ballCtx = /ракетн\p{L}*\s+(?:небезпек|загроз|опасн)|балісти|баллисти/u.test(t) && !DRONE_RE.test(t);
@@ -380,6 +387,10 @@ export function parseNews(rawText) {
       if (!implied && ball && !drone && MIG31_RE.test(t) && /кинджал|кинжал|[хx]-?47/u.test(t) && /(?:^|\s)(?:з|с)\s+м[іи]г/u.test(t)) implied = true;   // «Кинджали з МіГ-31К»   // «Балістика на Харків!» — вже в повітрі
     }
     if (!(isThreat || isLaunch || implied) || !(ball || drone)) continue;
+    // дрон уже летить («реактивний з Брянської в район Городні», «вилетів на Брянщину», «5 шахедів з Міллерово на Харківщину») — це курс, а не пуск.
+    // Без слова «пуск» пуском є лише сам майданчик («Шахеди з Міллерово», «Брянськ: 4 реактивних»), а не область, з якої дрон залітає
+    if (drone && !ball && !STARTED.test(t) && (isThreat || isLaunch || implied) && (TRANSIT.test(t) || !/^\s*[^:—–]{3,40}?\s*[:—–]\s/u.test(t) && !/груп/u.test(t) && (VIA_OBL.test(t) || JET_W.test(t) && !siteIn(t).some(x => JET_SITES.has(x.id))))) { lastEvs = []; continue; }
+    if (drone && ball && !isLaunch) continue;   // «загроза балістики з Брянська паралельно з БпЛА» — не про пуск дронів
     if (ball && drone && isLaunch && !isThreat) {                // «пуски шахедів та БР»: окремо додаємо балістику
       const where0 = /(?:^|\s)(?:з|із|с|со|из)\s+([^.!?,;()«»]+)/u.exec(t);
       const ros0 = []; for (const r of REGIONS) if (where0 && r.re.test(where0[1]) && !ros0.some(x => x.id === r.id)) ros0.push(r);
@@ -416,7 +427,7 @@ export function parseNews(rawText) {
       const jm0 = JET_W.exec(t), fs0 = Math.min(...SITES.map(x => { const m = x.re.exec(t); return m ? m.index : 1e9; }));
       const jetLead = !!jm0 && jm0.index < fs0 && !/звичайн|поршнев|класичн|(?:^|[^\p{L}])шахед|герань-?\s?2|geran-?\s?2/u.test(t.replace(JET_W, ' '));
       const segs = clause.split(/\s*[,;]\s*|\s+(?:та|и|і)\s+/u).filter(Boolean);
-      let any = false, last = null;
+      let any = false, last = null, run = 0, open = [];   // run — скільки майданчиків підряд названо без числа
       for (const seg of segs) {
         const st = norm(seg);
         const sites = siteIn(st);
@@ -429,7 +440,7 @@ export function parseNews(rawText) {
             applyCounts(ev, st); if (ev.normal && !ev.jetN) { ev.jetN = ev.normal; ev.normal = null; } ev.jet = true; events.push(ev); last = ev; any = true; continue; }
         }
         if (!site) {            // «…з Міллерово, 8 реактивних» — сегмент без місця дописує кількість до попередньої події
-          if (last && HAS_COUNT.test(st)) applyCounts(last, st);
+          if (last && HAS_COUNT.test(st)) { if (run < 2 || !/\d/.test(st)) applyCounts(last, st); run = 0; }   // «з Шаталово та Курська, 10 груп» — 10 разом: жодному з них окремо не дописуємо
           continue;
         }
         const gm = /(\d{1,3})\s*груп/u.exec(st);
@@ -445,6 +456,9 @@ export function parseNews(rawText) {
           normal: null, jetN: null, unit: 'drones',
         };
         applyCounts(ev, st);
+        if (run && (ev.normal != null || ev.jetN != null) && segs.filter(sg => /\d/.test(sg)).length === 1 && st.search(/\d/) > st.search(site.re)) { ev.normal = ev.jetN = ev.groups = null; ev.unit = 'drones'; }   // «з Орла, Міллерово та Гвардійського (10 груп)» — теж разом
+        run = ev.normal != null || ev.jetN != null ? 0 : run + 1; open.push(ev);
+        if (/\(\s*(?:йм\.?\s*)?(?:реактивн|звичайн)/u.test(st)) { if (JET_W.test(st)) open.forEach(e => { if (e.unk) { e.jet = true; e.jetN = e.normal; e.normal = null; e.unk = false; } }); open = []; }   // «Орла 3 групи, Гвардійське 2 групи (реактивні)» — дужки про обидва
         if (ev.jet && ev.normal != null && ev.jetN == null && !/звичайн|поршнев|класичн/u.test(st)) { ev.jetN = ev.normal; ev.normal = null; }   // «Гвардійське 2 групи» у списку реактивних
         events.push(ev);
         last = ev;
@@ -492,25 +506,27 @@ function isPlanMsg(t) {
 const SUMMARY_RE = /(?:^|[^\p{L}])(?:у|в)\s+ніч\s+(?:на|з)\s|(?:^|[^\p{L}])(?:в|у)\s+ночь\s+на\s|протягом\s+(?:ночі|доби|дня|минулої)|(?:ворог|противник|рф|росі\p{L}*)\s+(?:\p{L}+\s+){0,2}(?:атакував|атакувала|атакували|завдав|завдала|випустив|випустила|запустив|запустила|вдарив|вдарила|вдарили|обстріляв|обстріляла|обстріляли)(?![\p{L}])|станом\s+на\s+\d{1,2}[:.]\d{2}|(?:збито|збили|знешкоджено|подавлено|уражено)\s+(?:\p{L}+\s+){0,2}\d|повітрян\p{L}*\s+напад/u;
 
 // ── Злиття подій одного повідомлення/запуску (максимум груп, об'єднання ракет) ──
+// скільки насправді: найбільше число, яке підтвердив ще один канал («82 групи» в одного й «8» у решти → 8); пише лише один канал — його число
+export function agreed(L) {
+  const by = new Map(); L.forEach(([c, v]) => by.set(c, Math.max(by.get(c) || 0, v)));
+  const s = [...by.values()].sort((a, b) => b - a); return s.length ? s[Math.min(1, s.length - 1)] : null;
+}
 export function mergeEvents(list) {
   const m = new Map();
   for (let e of list) {
     if (e.kind === 'drone' && e.possible) e = { ...e, groups: null, normal: null, jetN: null, unit: 'drones' };   // «~500 реактивних готують до пусків з Орла» — план: число не дописуємо до справжнього пуску
-    const key = e.kind === 'drone' ? `drone|${e.site.id || e.site.name}` + (e.droneType === 'banderol' ? '|banderol' : '')
+    const key = e.kind === 'drone' ? `drone|${e.site.id === 'bryansk' ? 'nyavlya' : e.site.id || e.site.name}` + (e.droneType === 'banderol' ? '|banderol' : '')
       : e.kind === 'delivery' ? (e.cargo.includes('ballistic') && (e.regionId === 'taganrog' || e.site.id === 'millerovo') ? 'deliv|ball|taganrog' : `deliv|${e.site.id || e.site.name}`)   // балістика в Ростовську: Таганрог, Міллерово чи просто область — одна партія
       : `bal|${e.status}|${e.region || 'any'}`;
     const o = m.get(key);
-    if (!o) { m.set(key, { ...e, key }); continue; }
-    if (e.groups != null) o.groups = Math.max(o.groups || 0, e.groups);
+    if (!o) { m.set(key, { ...e, key, ...(e.kind === 'drone' ? { _v: [e] } : {}) }); continue; }
+    if (o._v) { o._v.push(e); if (e.site.id === 'nyavlya') o.site = e.site; } else if (e.groups != null) o.groups = Math.max(o.groups || 0, e.groups);
     if (e.kind === 'drone') {
       o.possible = !!(o.possible && e.possible);
       o.recap = !!(o.recap && e.recap);                // підтверджений пуск перекриває «можливий»
       if (e.targets && e.targets.length) o.targets = [...new Set([...(o.targets || []), ...e.targets])];
     }
     if (e.jet) o.jet = true;
-    if (e.normal != null) o.normal = Math.max(o.normal || 0, e.normal);
-    if (e.jetN != null) o.jetN = Math.max(o.jetN || 0, e.jetN);
-    if (e.unit === 'groups') o.unit = 'groups';
     if (e.note && !o.note) o.note = e.note;
     if (e.missiles) o.missiles = [...new Set([...(o.missiles || []), ...e.missiles])];
     if (e.kind === 'ballistic') {
@@ -525,6 +541,15 @@ export function mergeEvents(list) {
   }
   // «загальну» тривогу без місця прибираємо, якщо є така сама з конкретним регіоном;
   // типи ракет із загальної тривоги додаємо до конкретних
+  for (const o of m.values()) if (o._v) {
+    // «32 БпЛА» і «24 групи» — різні одиниці: групи й штуки не змішуємо, перевага групам
+    const gr = o._v.some(e => e.unit === 'groups' && (e.normal != null || e.jetN != null || e.groups != null)), L = o._v.filter(e => (e.unit === 'groups') === gr);
+    // «3 групи» без типу і «3 групи реактивних» з того самого майданчика — ті самі, а не 3 + 3
+    const hasJet = L.some(e => e.jetN != null), rows = L.map(e => e.unk && hasJet && e.jetN == null ? { ...e, jetN: e.normal, normal: null } : e);
+    const val = f => agreed(rows.filter(e => e[f] != null).map(e => [e._ch || '', e[f]]));
+    o.unit = gr ? 'groups' : 'drones'; o.normal = val('normal'); o.jetN = val('jetN'); o.groups = gr ? Math.max(o.normal || 0, o.jetN || 0) && (o.normal || 0) + (o.jetN || 0) || val('groups') : null;
+    o.chs = new Set(o._v.map(e => e._ch || '')).size; delete o._v;
+  }
   const out = [...m.values()];
   const located = out.filter(e => e.kind === 'ballistic' && e.status === 'threat' && e.region);
   const generic = out.filter(e => e.kind === 'ballistic' && e.status === 'threat' && !e.region);
@@ -601,7 +626,7 @@ export function formatEvents(events, footerHtml) {
 // ── Що з новин варто публікувати зараз ──
 // raw: [{ id, date, text }]; state.news.sent: { [key]: { t, g } }
 // Повертає { events, stamps:[[key,{t,g}]], stats }. Нічого не змінює у state.
-const TTL_MIN = { drone: 45, launch: 45, threat: 60, delivery: 180 };
+const TTL_MIN = { drone: 90, launch: 45, threat: 60, delivery: 180 };
 // «Пуск балістики» — лише коли про нього пишуть щонайменше ДВА різні канали за 5 хв (або Повітряні Сили). Один канал часто поспішає:
 // «Київ: балістика з Брянської» → за хвилину «працює ворожа ППО». Якщо вже двоє пишуть, що це робота ворожої ППО, — треба чотири.
 // Непідтверджене не публікуємо й не запам'ятовуємо: щойно напише ще хтось, воно вийде на наступній передачі (за кілька секунд).
@@ -663,7 +688,10 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
     if (e.kind === 'delivery' && e.site.name === 'місце не уточнено') continue;   // доставку без місця не публікуємо (облік запасів на сайті рахується окремо)
     const ttl = (e.kind === 'drone' ? TTL_MIN.drone : TTL_MIN[e.status] || 60) * 60000;
     const prev = sent[e.key];
-    const more = (e.groups || 0) > ((prev && prev.g) || 0);
+    // БпЛА: одна хвиля з майданчика — один пост. Ще раз — лише коли з'явилась кількість або її стало щонайменше вдвічі більше
+    const dr = e.kind === 'drone', g = dr ? (e.normal || 0) + (e.jetN || 0) || e.groups || 0 : e.groups || 0;
+    if (dr && !g && !e.possible && e.chs === 1 && e._ch) continue;   // один канал і без числа — чекаємо другого
+    const more = dr && prev && prev.g ? g >= prev.g * 2 : g > ((prev && prev.g) || 0);
     const mis = (e.missiles || []).length;
     const moreMis = mis > ((prev && prev.m) || 0);              // з'явився новий тип ракети — це нова інформація
     const moreCnt = e.kind === 'delivery' && (e.count || 0) > ((prev && prev.c) || 0);   // доставка: число зросло (40 → 70)
@@ -671,7 +699,7 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
     if (prev && now - prev.t <= ttl && !more && !moreMis && !moreCnt && !confirmed) continue;   // уже публікували нещодавно
     if (e.recap && prev && now - prev.t <= 4 * 3600000 && !more && !moreCnt) continue;     // «Відбулися пуски…» — підсумок того, що вже публікували
     out.push(e);
-    stamps.push([e.key, { t: now, g: e.groups || 0, m: mis, c: e.count || 0, p: e.possible ? 1 : 0 }]);
+    stamps.push([e.key, { t: now, g, m: mis, c: e.count || 0, p: e.possible ? 1 : 0 }]);
   }
   return { events: out, stamps, stats, active: merged, off: offs.filter(o => !o.dir).reduce((a, o) => Math.max(a, o.ts), 0) };
 }
