@@ -225,3 +225,9 @@ ok('«~500 реактивних готують до пусків з Орла» �
   assert.ok(!/500/.test(P(plan))); assert.ok(!/500/.test(P(plan, 'Реактивний з Брянщини на Житомирщину')));
   const r = P(plan, 'Пуски 3 реактивних БпЛА з Орла'); assert.ok(/3 реактивних/.test(r) && !/500|можливі/.test(r), r);
 });
+ok('«10 груп з Орла, Криму і Міллєрово» — число спільне, не Орлу; «3 групи з Орла» — Орлу', () => {
+  const e = parseNews('Пуски 10х груп реактивних з Орла, Криму і Міллєрово').filter(x => x.kind === 'drone');
+  assert.ok(e.length >= 2 && e.every(x => x.groups == null && x.normal == null && x.jetN == null));
+  assert.equal(parseNews('Пуски 3 груп реактивних з Орла')[0].groups, 3);
+  assert.equal(parseNews('Пуски 3 груп реактивних з Орла, 2 групи з Міллерово')[0].groups, 3);
+});

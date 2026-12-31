@@ -427,6 +427,8 @@ export function parseNews(rawText) {
       const jm0 = JET_W.exec(t), fs0 = Math.min(...SITES.map(x => { const m = x.re.exec(t); return m ? m.index : 1e9; }));
       const jetLead = !!jm0 && jm0.index < fs0 && !/звичайн|поршнев|класичн|(?:^|[^\p{L}])шахед|герань-?\s?2|geran-?\s?2/u.test(t.replace(JET_W, ' '));
       const segs = clause.split(/\s*[,;]\s*|\s+(?:та|и|і)\s+/u).filter(Boolean);
+      // «Пуски 10 груп з Орла, Криму і Міллєрово»: число на початку — разом для всіх, Орлу його не приписуємо
+      const s0 = norm(segs[0] || ''), f0 = siteIn(s0)[0], sum0 = !!f0 && HAS_COUNT.test(s0) && s0.search(/\d/) >= 0 && s0.search(/\d/) < s0.search(f0.re) && segs.length > 1 && segs.slice(1).every(sg => !/\d/.test(sg)) && segs.slice(1).some(sg => siteIn(norm(sg)).length || /(?:^|\s)крим/u.test(norm(sg)));
       let any = false, last = null, run = 0, open = [];   // run — скільки майданчиків підряд названо без числа
       for (const seg of segs) {
         const st = norm(seg);
@@ -456,6 +458,7 @@ export function parseNews(rawText) {
           normal: null, jetN: null, unit: 'drones',
         };
         applyCounts(ev, st);
+        if (sum0 && seg === segs[0]) { if (ev.jetN != null) ev.jet = true; ev.normal = ev.jetN = ev.groups = null; ev.unit = 'drones'; }
         if (run && (ev.normal != null || ev.jetN != null) && segs.filter(sg => /\d/.test(sg)).length === 1 && st.search(/\d/) > st.search(site.re)) { ev.normal = ev.jetN = ev.groups = null; ev.unit = 'drones'; }   // «з Орла, Міллерово та Гвардійського (10 груп)» — теж разом
         run = ev.normal != null || ev.jetN != null ? 0 : run + 1; open.push(ev);
         if (/\(\s*(?:йм\.?\s*)?(?:реактивн|звичайн)/u.test(st)) { if (JET_W.test(st)) open.forEach(e => { if (e.unk) { e.jet = true; e.jetN = e.normal; e.normal = null; e.unk = false; } }); open = []; }   // «Орла 3 групи, Гвардійське 2 групи (реактивні)» — дужки про обидва
