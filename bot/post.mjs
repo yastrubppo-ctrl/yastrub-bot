@@ -33,7 +33,7 @@ const FRAME_BOUNDS = [[44.3, 22.1], [52.45, 40.3]];                        // м
 const FRAME_PADDING = Number(process.env.FRAME_PADDING || 18);              // відступ від країв кадру, px
 // ── Періодичність повідомлень (хвилини). Один бот, різні типи: ──
 const BALLISTIC_MIN = Number(process.env.BALLISTIC_MIN ?? 0.25);    // балістика: перше повідомлення — МИТТЄВО; наступні нові цілі збираються не довше ніж стільки хвилин (0.25 = 15 с, щоб залп не дав 10 повідомлень)
-const LAUNCH_MIN    = Number(process.env.LAUNCH_MIN ?? 5);          // пуски БпЛА (+ доставка)
+const LAUNCH_MIN    = Number(process.env.LAUNCH_MIN ?? 5);          // пуски БпЛА
 const MISSILE_MIN   = Number(process.env.MISSILE_MIN ?? 5);         // крилаті та інші ракети в повітрі (Х-101, Калібр, Іскандер-К…; балістика — окремо й миттєво; Герань-5 і Бандероль — це БпЛА)
 const STRAT_MIN     = Number(process.env.STRAT_MIN ?? 90);         // стратегічна авіація: оновлення «де летять» раз на N хв (виліт, маневр, пуск — одразу)
 const STRAT_ALERTS  = process.env.STRAT_ALERTS !== '0';            // STRAT_ALERTS=0 вимикає повідомлення про стратегічну авіацію
@@ -212,7 +212,7 @@ const readNews = () => page.evaluate(() => {
   return arr.map(n => ({ id: String(n.id != null ? n.id : (n.url || '')), date: n.date || null, ch: ((String(n.url || n.id || '').match(/t\.me\/(?:s\/)?([A-Za-z0-9_]+)/) || [])[1] || String(n.channel || n.channelTitle || '')), text: strip(n.text) })).filter(n => n.text);
 });
 // одна передача: читає стрічку й шле нове. Балістика — окремим повідомленням і без очікування (лише пауза BALLISTIC_MIN між повідомленнями),
-// пуски БпЛА/доставка — не частіше ніж раз на LAUNCH_MIN. Те, що не встигло піти через паузу, повернеться на наступній передачі (поки новина свіжа).
+// пуски БпЛА — не частіше ніж раз на LAUNCH_MIN. Те, що не встигло піти через паузу, повернеться на наступній передачі (поки новина свіжа).
 async function newsPass(label) {
   const raw = await readNews();
   let pick; const pickNow = () => pickNewEvents(raw, state, Date.now(), { maxAgeMin: NEWS_MAX_AGE_MIN, mapLaunch: process.env.BSIM !== '0' }); pick = pickNow();
@@ -250,7 +250,7 @@ async function newsPass(label) {
   }
   const channels = [
     ['ballistic', 'балістика', pick.events.filter(e => e.kind === 'ballistic')],
-    ['launch', 'БпЛА/доставка', pick.events.filter(e => e.kind !== 'ballistic')],
+    ['launch', 'БпЛА', pick.events.filter(e => e.kind !== 'ballistic')],
   ];
   for (const [key, name, evs] of channels) {
     if (!evs.length || !due(key) || (key !== 'ballistic' && softBlocked())) continue;
@@ -871,7 +871,7 @@ async function archiveRun() {
 }
 
 // ══ ГОЛОВНИЙ ЦИКЛ ══
-// Перша передача новин — одразу (без очікування карти). Далі кожні POLL_SEC секунд: новини (балістика/пуски/доставка), ракети, загальна ситуація, КАБ.
+// Перша передача новин — одразу (без очікування карти). Далі кожні POLL_SEC секунд: новини (балістика/пуски), ракети, загальна ситуація, КАБ.
 // RUN_SEC=0 — один прохід (після очікування карти) і вихід; RUN_SEC>0 — безперервна робота, у GitHub Actions ставимо ~20000 (5 год 40 хв).
 if (NEWS_LAUNCHES) {
   await page.waitForFunction(() => (window._dimapNewsHistory && window._dimapNewsHistory.length) || (window._dimapNews && window._dimapNews.length), null, { timeout: NEWS_WAIT_MS })

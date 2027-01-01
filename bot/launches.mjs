@@ -613,26 +613,13 @@ export function formatEvents(events, footerHtml) {
     });
     blocks.push('🛵 <b>Пуски БпЛА' + typeHead + '</b>\n' + lines.join('\n'));
   }
-  const dl = events.filter(e => e.kind === 'delivery');
-  if (dl.length) {
-    const CARGO = { shahed: 'БпЛА', ballistic: 'балістичні ракети', missile: 'ракети' };
-    const lines = dl.map(d => {
-      const place = d.site.region ? `${d.site.name} (${d.site.region})` : d.site.name;
-      const cargo = (d.cargo || []).map(c => CARGO[c] || c).join(' + ');
-      const det = [d.model ? d.model + (d.jet ? ', реактивні' : '') : d.jet ? 'реактивні' : (d.cargo || []).includes('shahed') ? 'Shahed' : null, (d.missiles || []).join(' / ') || null].filter(Boolean).join('; ');
-      // доставка — завжди ПЛЮС до запасу на майданчику
-      const cnt = d.count != null ? '+' + d.count + (d.unitWagons ? ' ваг.' : d.unitTrains ? ' ешел.' : '') + ' ' : '';
-      return (d.transport === 'залізницею' ? '🚆 ' : d.transport === 'повітрям' ? '✈️ ' : d.transport === 'автотранспортом' ? '🚛 ' : '📦 ') + esc(place) + ' — ' + esc(cnt + cargo + (det ? ' (' + det + ')' : '') + (d.transport ? ', ' + d.transport : ''));
-    });
-    blocks.push('📦 Доставка на майданчики\n' + lines.join('\n'));
-  }
   return blocks.length ? blocks.join('\n\n') + (footerHtml ? '\n\n' + footerHtml : '') : '';
 }
 
 // ── Що з новин варто публікувати зараз ──
 // raw: [{ id, date, text }]; state.news.sent: { [key]: { t, g } }
 // Повертає { events, stamps:[[key,{t,g}]], stats }. Нічого не змінює у state.
-const TTL_MIN = { drone: 90, launch: 45, threat: 60, delivery: 180 };
+const TTL_MIN = { drone: 90, launch: 45, threat: 60 };
 // «Пуск балістики» — лише коли про нього пишуть щонайменше ДВА різні канали за 5 хв (або Повітряні Сили). Один канал часто поспішає:
 // «Київ: балістика з Брянської» → за хвилину «працює ворожа ППО». Якщо вже двоє пишуть, що це робота ворожої ППО, — треба чотири.
 // Непідтверджене не публікуємо й не запам'ятовуємо: щойно напише ще хтось, воно вийде на наступній передачі (за кілька секунд).
@@ -691,7 +678,7 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
   const merged = mergeEvents(confirmLaunches(events.filter(e => !over(e)), enemyAd));
   const out = [], stamps = [];
   for (const e of merged) {
-    if (e.kind === 'delivery' && e.site.name === 'місце не уточнено') continue;   // доставку без місця не публікуємо (облік запасів на сайті рахується окремо)
+    if (e.kind === 'delivery') continue;   // доставку в канал не пишемо: розбір її лише впізнає, щоб не сплутати з пуском
     const ttl = (e.kind === 'drone' ? TTL_MIN.drone : TTL_MIN[e.status] || 60) * 60000;
     const prev = sent[e.key];
     // БпЛА: одна хвиля з майданчика — один пост. Ще раз — лише коли з'явилась кількість або її стало щонайменше вдвічі більше
@@ -700,10 +687,9 @@ export function pickNewEvents(raw, state, now, { maxAgeMin = 20, mapLaunch = fal
     const more = dr && prev && prev.g ? g >= prev.g * 2 : g > ((prev && prev.g) || 0);
     const mis = (e.missiles || []).length;
     const moreMis = mis > ((prev && prev.m) || 0);              // з'явився новий тип ракети — це нова інформація
-    const moreCnt = e.kind === 'delivery' && (e.count || 0) > ((prev && prev.c) || 0);   // доставка: число зросло (40 → 70)
     const confirmed = !!(prev && prev.p && !e.possible);          // було «можливі пуски», тепер — пуск
-    if (prev && now - prev.t <= ttl && !more && !moreMis && !moreCnt && !confirmed) continue;   // уже публікували нещодавно
-    if (e.recap && prev && now - prev.t <= 4 * 3600000 && !more && !moreCnt) continue;     // «Відбулися пуски…» — підсумок того, що вже публікували
+    if (prev && now - prev.t <= ttl && !more && !moreMis && !confirmed) continue;   // уже публікували нещодавно
+    if (e.recap && prev && now - prev.t <= 4 * 3600000 && !more) continue;     // «Відбулися пуски…» — підсумок того, що вже публікували
     out.push(e);
     stamps.push([e.key, { t: now, g, m: mis, c: e.count || 0, p: e.possible ? 1 : 0 }]);
   }
@@ -770,85 +756,11 @@ export function formatShotCaption(j, footerHtml) {
 //  • лише область/регіон («в Крим», «на Брянщину») — ділимо між аеродромами цього регіону;
 //  • вагони та ешелони рахуємо окремо від штук; значення з поділом/оцінкою позначаємо як «орієнтовні» (Est).
 // ══════════════════════════════════════════════════════════════
-const SITE_TO_MAP = { yeysk: 'akhtarsk', bryansk: 'nyavlya', morozovsk: 'millerovo' };   // майданчики без маркера → найближчий із маркером
 const REGION_TO_SITES = {
   kursk: ['kursk'], bryansk: ['nyavlya'], oryol: ['orel'], smolensk: ['shatalovo'], krasnodar: ['akhtarsk'],
   crimea: ['gvard', 'chauda', 'saky'], donetsk: ['donetsk'], taganrog: ['millerovo'],
 };
 const kyivDay = ts => new Date(ts).toLocaleDateString('en-CA', { timeZone: 'Europe/Kyiv' });
-const hashStr = s => { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) >>> 0; return h; };
-
-// ділить n на ids порівну; залишок розкидає по колу (зсув залежить від salt, щоб «зайві» не діставались завжди першим)
-function splitEven(n, ids, salt) {
-  const k = ids.length, base = Math.floor(n / k), rem = n % k, off = hashStr(salt) % k;
-  const out = ids.map(id => [id, base]);
-  for (let i = 0; i < rem; i++) out[(off + i) % k][1] += 1;
-  return out.filter(([, v]) => v > 0);
-}
-
-// куди віднести подію: масив id аеродромів, [] = «усі» (пул), null = місце відоме, але маркера на карті нема
-function deliveryTargets(ev) {
-  const sid = ev.site && ev.site.id;
-  if (sid) { const m = SITE_COORDS[sid] ? sid : SITE_TO_MAP[sid]; return m ? { ids: [m], est: false, key: m } : null; }
-  if (ev.regionId) { const ids = REGION_TO_SITES[ev.regionId]; return ids ? { ids, est: ids.length > 1, key: ev.regionId } : null; }
-  if (ev.site && ev.site.name && ev.site.name !== 'місце не уточнено') return null;
-  return { ids: Object.keys(SITE_COORDS), est: true, key: 'pool' };
-}
-
-// raw: [{ date, text }]. Повертає { today, bySite: { [siteId]: { days:{ 'YYYY-MM-DD': {drone,droneEst,ballistic,ballisticEst,missile,missileEst,wagons,trains} }, transports[], models[], lastTs, lastDelta } } }
-export function aggregateDeliveries(raw, { now = Date.now(), days = 7 } = {}) {
-  const from = now - days * 864e5;
-  const items = (raw || []).map(n => ({ ts: Date.parse(n.date), text: stripEmoji(n.text) }))
-    .filter(n => isFinite(n.ts) && n.ts >= from && n.ts <= now + 10 * 60000 && DELIV_RE.test(norm(n.text)))
-    .sort((a, b) => a.ts - b.ts);
-  const bySite = {}, groups = new Map();
-  const site = id => bySite[id] || (bySite[id] = { days: {}, transports: [], models: [], lastTs: 0, lastDelta: 0 });
-  const add = (id, day, metric, n) => { const d = site(id).days[day] || (site(id).days[day] = {}); d[metric] = (d[metric] || 0) + n; };
-  const kindOf = ev => (ev.cargo || []).includes('shahed') ? 'drone' : (ev.cargo || []).includes('ballistic') ? 'ballistic' : 'missile', placed = new Set();
-  for (const it of items) {
-    it.ev = parseNews(it.text).filter(ev => ev.kind === 'delivery');
-    for (const ev of it.ev) { const tg = deliveryTargets(ev); if (tg && tg.key !== 'pool') placed.add(kyivDay(it.ts) + '|' + kindOf(ev) + '|' + ev.count); }
-  }
-  for (const it of items) {
-    const day = kyivDay(it.ts);
-    for (const ev of it.ev) {
-      const tg = deliveryTargets(ev);
-      if (!tg) continue;
-      const kind = kindOf(ev);
-      const unit = ev.unitWagons ? 'wagons' : ev.unitTrains ? 'trains' : 'items';
-      const metric = unit === 'items' ? kind : unit;
-      if (tg.key !== 'pool') for (const id of tg.ids) {
-        const s = site(id);
-        if (ev.transport && !s.transports.includes(ev.transport)) s.transports.push(ev.transport);
-        if (ev.model && !s.models.includes(ev.model)) s.models.push(ev.model);
-        s.lastTs = Math.max(s.lastTs, it.ts);
-      }
-      if (ev.count == null) continue;
-      if (tg.key === 'pool' && placed.has(day + '|' + kind + '|' + ev.count)) continue;   // без місця, але той самий обсяг того дня вже є з місцем — повтор
-      const gk = day + '|' + metric + '|' + (tg.key === 'millerovo' ? 'taganrog' : tg.key);   // Міллерово = Ростовська область
-      // кожна доставка — ПЛЮС (довезли 130 → +130); той самий обсяг того ж дня від іншого каналу — повтор, не рахуємо
-      if ((metric === 'ballistic' && ev.count > 80) || (metric === 'missile' && ev.count > 120) || (metric === 'drone' && ev.count > 1000)) continue;   // нереальні числа (запаси/річні підсумки) — не доставка
-      const g = groups.get(gk) || { seen: new Set(), max: 0 };
-      if (g.seen.has(ev.count)) continue;
-      g.seen.add(ev.count); groups.set(gk, g);
-      const delta = ev.count; g.max += delta;
-      const parts = tg.ids.length === 1 ? [[tg.ids[0], delta]] : splitEven(delta, tg.ids, gk + ':' + g.max);
-      for (const [id, v] of parts) {
-        add(id, day, metric + (tg.est && unit === 'items' ? 'Est' : ''), v);
-        const s = site(id); s.lastTs = Math.max(s.lastTs, it.ts); s.lastDelta = v;
-      }
-    }
-  }
-  return { today: kyivDay(now), bySite };
-}
-
-// підсумок по одному аеродрому: { today:{...}, week:{...}, transports, models, lastTs, lastDelta }
-export function siteSummary(agg, siteId) {
-  const s = agg && agg.bySite[siteId];
-  const sum = days => days.reduce((a, d) => { for (const k in d) a[k] = (a[k] || 0) + d[k]; return a; }, {});
-  if (!s) return { today: {}, week: {}, transports: [], models: [], lastTs: 0, lastDelta: 0 };
-  return { today: s.days[agg.today] || {}, week: sum(Object.values(s.days)), transports: s.transports, models: s.models, lastTs: s.lastTs, lastDelta: s.lastDelta };
-}
 
 // ══════════════════════════════════════════════════════════════
 // ── ПІДСУМОК О 00:00 (загальна інформація до теплової карти) ──
@@ -959,32 +871,4 @@ export function formatMidnight(f, { now = Date.now(), footerHtml } = {}) {
     ? '🚢 Флот активний — виведено в ' + (f.fleet.seas.length ? 'акваторію ' + esc(f.fleet.seas.join(' та ')) : 'море') + '.'
     : '⚓ Вихід флоту в море не зафіксовано.');
   return L.join('\n') + (footerHtml ? '\n\n' + footerHtml : '');
-}
-
-// ── ПРИКЛАДИ ПОВІДОМЛЕНЬ (без емодзі; з емодзі розбір працює так само — вони відкидаються) ──
-// mins — «скільки хвилин тому» від now. Корисно для перевірки: node launches.mjs --demo
-export function makeSampleNews(now = Date.now()) {
-  const m = (mins, text, ch) => ({ id: 'demo' + mins + ch, date: new Date(now - mins * 60000).toISOString(), text, channel: ch });
-  return [
-    m(1700, 'На Курськ доставили 25 шахедів залізницею', 'канал А'),                                   // вчора → потрапить у «за 7 днів»
-    m(320, 'Шахеди. На Нявлю доставили ешелон з шахедами, близько 40 одиниць', 'канал А'),
-    m(300, 'Нявля: надійшов ешелон із шахедами, 40 шт.', 'канал Б'),                                    // повтор з іншого каналу — не дублюється
-    m(260, 'Приморсько-Ахтарськ: доставка шахедів залізницею, 2 ешелони', 'канал А'),
-    m(200, 'Доставили 40 шахедів, розподіляють по аеродромах', 'канал В'),                              // без місця → порівну між аеродромами
-    m(90,  'Оновлення: доставлено вже 70 шахедів. Розвантаження триває', 'канал В'),                    // було 40, стало 70 → додаємо 30
-    m(75,  'Доставка шахедів на аеродроми:\n- Орел (Цимбулово) — 70 одиниць (Герань-4/5);\n- Курськ (Халіно) — 30 одиниць\n- Міллерово — 20 одиниць', 'канал Г'),
-    m(60,  'Іл-76 завіз 25 шахедів до Шаталового', 'канал А'),
-    m(50,  'Донецьк: доставка 20 шахедів автотранспортом', 'канал Б'),
-    m(25,  'Донецьк: доставили вже 35 шахедів', 'канал Б'),                                             // +15
-    m(40,  'На Брянщину залізницею привезли БР Іскандер, 12 одиниць', 'канал А'),
-    m(35,  'Залізницею в Крим доставили 30 шахедів', 'канал В'),                                        // область → між аеродромами Криму
-    m(20,  '⚠️🚆 Бердянськ — прибув потяг з шахедами 🇷🇺, 15 одиниць ⚠️', 'канал А'),                    // емодзі відкидаються
-    m(10,  'Пуск шахедів з Міллерово, 10 звичайних, 8 реактивних', 'канал А'),                          // це пуск, а не доставка — в облік не йде
-  ];
-}
-
-// node launches.mjs --demo
-if (typeof process !== 'undefined' && process.argv && process.argv[1] && /launches[^/\\]*\.mjs$/.test(process.argv[1]) && process.argv.includes('--demo')) {
-  const now = Date.now(), agg = aggregateDeliveries(makeSampleNews(now), { now });
-  for (const id of Object.keys(SITE_COORDS)) console.log(id.padEnd(10), JSON.stringify(siteSummary(agg, id).today), JSON.stringify(siteSummary(agg, id).transports));
 }

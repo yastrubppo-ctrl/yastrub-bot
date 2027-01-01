@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseNews, mergeEvents, formatEvents, toMapTriggers, toLaunchShots, aggregateDeliveries, siteSummary, makeSampleNews, pickNewEvents } from './launches.mjs';
+import { parseNews, mergeEvents, formatEvents, toMapTriggers, toLaunchShots, pickNewEvents } from './launches.mjs';
 const run = t => mergeEvents(parseNews(t));
 let n = 0; const ok = (name, fn) => { fn(); n++; console.log('✓', name); };
 
@@ -53,11 +53,6 @@ for (const [good, id] of [
   ['Бандеролі доставили на Курськ залізницею', 'kursk'], ['В Орел доставили 20 шахедів', 'orel'],
 ]) ok('доставка → ' + id + ': ' + good, () => { const d = deliv(good); assert.ok(d.length && d[0].site.id === id, JSON.stringify(d.map(e => e.site))); });
 ok('доставка без місця все ще ділиться між аеродромами', () => assert.equal(deliv('Доставили 40 шахедів, розподіляють по аеродромах')[0].site.name, 'місце не уточнено'));
-ok('демо-облік не змінився (Нявля 40, Донецьк 35)', () => {
-  const now = Date.parse('2026-11-18T14:00:00+02:00'), agg = aggregateDeliveries(makeSampleNews(now), { now });   // фіксований полудень: тест не залежить від того, о котрій його запускають
-  assert.equal(siteSummary(agg, 'nyavlya').today.drone, 40); assert.equal(siteSummary(agg, 'donetsk').today.drone >= 35, true);
-  assert.ok(!agg.bySite.azov);
-});
 console.log('\nУсього перевірок:', n);
 
 // ── ПІДСУМОК О 00:00 ──
@@ -207,17 +202,10 @@ ok('виліт літаків з аеродрому — не пуск БпЛА',
   for (const t of ['Пуски з Брянська, 2 групи', 'Пуски шахедів з Енгельса', 'Літак кружляє, пуски шахедів з Курська'])
     assert.ok(parseNews(t).some(e => e.kind === 'drone' && e.status === 'launch'), t);
 });
-ok('доставку без місця не публікуємо, з місцем — так', () => {
-  const at = Date.now(), P = text => pickNewEvents([{ id: '1', ch: 'x', text, date: new Date(at - 60000).toISOString() }], {}, at).events.filter(e => e.kind === 'delivery').length;
-  const T = 'В канал писати не буду, підвозять балістику. А в Воронеж взагалі цілий ІЛ76 прилетів з вантажем.';
-  assert.equal(run(T).length, 1); assert.equal(P(T), 0); assert.equal(P('Доставили 40 шахедів на Курськ'), 1);
-});
-ok('одна партія балістики з чотирьох каналів → один пост і +8 в обліку', () => {
-  const at = Date.now(), T = ['Доставлено 8 балістичних ракет в Ростовську область (Таганрог, Міллєрово).', 'Доставлено 8 Балістичних ракет в Таганрог/Міллерово❗️', '‼️ Ворог здійснив доставку до 8 балістичних ракет поки було перемирʼя.', 'Доставлено 8 балістичних ракет в Міллерово'];
-  const R = T.map((text, i) => ({ id: String(i), ch: 'c' + i, text, date: new Date(at - 60000 + i).toISOString() })), sent = {}; let posts = 0;
-  for (const r of R) { const o = pickNewEvents([r], { news: { sent } }, at); posts += o.events.length; o.stamps.forEach(([k, v]) => { sent[k] = v; }); }
-  assert.equal(posts, 1);
-  assert.equal(Object.values(aggregateDeliveries(R, { now: at }).bySite).flatMap(s => Object.values(s.days)).reduce((a, d) => a + (d.ballistic || 0) + (d.ballisticEst || 0), 0), 8);
+ok('доставку в канал не пишемо, пуск поруч з нею — пишемо', () => {
+  const at = Date.now(), P = text => pickNewEvents([{ id: '1', ch: 'kpszsu', text, date: new Date(at - 60000).toISOString() }], {}, at).events;
+  for (const t of ['Доставили 40 шахедів на Курськ', 'Доставлено 8 балістичних ракет в Таганрог/Міллерово❗️', 'Доставлено 650 шахедів в Орел і Міллерово']) { assert.ok(run(t).some(e => e.kind === 'delivery'), t); assert.deepEqual(P(t), [], t); }
+  const h = formatEvents(P('Доставили 40 шахедів на Курськ\nПуски 3 груп БпЛА з Орла'), ''); assert.ok(/Орел/.test(h) && !/оставк|Курськ/.test(h), h);
 });
 ok('«~500 реактивних готують до пусків з Орла» — план: число не йде до справжнього пуску', () => {
   const at = Date.now(), P = (...T) => formatEvents(pickNewEvents(T.map((text, i) => ({ id: String(i), ch: 'c' + i, text, date: new Date(at - 60000 + i).toISOString() })), {}, at).events, '');
