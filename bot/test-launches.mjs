@@ -231,3 +231,14 @@ ok('«10 груп з Орла, Криму і Міллєрово» — число
   assert.equal(parseNews('Пуски 3 груп реактивних з Орла')[0].groups, 3);
   assert.equal(parseNews('Пуски 3 груп реактивних з Орла, 2 групи з Міллерово')[0].groups, 3);
 });
+ok('одна кількість на кілька майданчиків не множиться, «морем» — лише біля моря', () => {
+  const d = run('Доставлено 650 шахедів в Орел і Міллерово').filter(e => e.kind === 'delivery');
+  assert.equal(d.length, 2); assert.ok(d.every(e => e.count == null));
+  assert.equal(run('Доставили 40 шахедів на Курськ').find(e => e.kind === 'delivery').count, 40);
+  const T = Object.fromEntries(run('Морем доставлено шахеди в Приморсько-Ахтарськ, Орел').filter(e => e.kind === 'delivery').map(e => [e.site.id, e.transport]));
+  assert.deepEqual(T, { akhtarsk: 'морем', orel: null });
+});
+ok('«Гвардейское» — не Єйськ', () => {
+  assert.deepEqual(run('В гвардейское завезли около 60 шахедов').filter(e => e.kind === 'delivery').map(e => [e.site.id, e.count]), [['gvard', 60]]);
+  for (const t of ['Доставили 40 шахедів в Єйськ', 'Доставили 40 шахедов в Ейск']) assert.equal(run(t).find(e => e.kind === 'delivery').site.id, 'yeysk');
+});
