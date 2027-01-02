@@ -1,4 +1,5 @@
 import { ballPlan, ballText } from './ball-post.mjs';
+import { cruisePlan, cruiseText } from './cruise-post.mjs';
 import { stratKind, stratText } from './strat-kind.mjs';
 import { archivePass } from './archive.mjs';
 import { chromium } from 'playwright';
@@ -24,7 +25,8 @@ const NEWS_LAUNCHES = process.env.NEWS_LAUNCHES !== '0';                 // NEWS
 const NEWS_MAX_AGE_MIN = Number(process.env.NEWS_MAX_AGE_MIN || 20);     // беремо новини не старші за стільки хвилин
 const WAIT_MS = Number(process.env.WAIT_MS || 25000);
 const HOOKS_TIMEOUT_MS = Number(process.env.HOOKS_TIMEOUT_MS || 60000);   // скільки чекати, поки сайт віддасть функції бота
-const MISSILE_POSTS = process.env.MISSILE_POSTS === '1';   // пости про крилаті ракети ВИМКНЕНО (рішення власника); MISSILE_POSTS=1 повертає
+const CRUISE_POSTS = process.env.CRUISE_POSTS !== '0';      // пости про крилаті (cruise-post.mjs): одна хвиля — один пост, далі правки; CRUISE_POSTS=0 вимикає
+const MISSILE_POSTS = process.env.MISSILE_POSTS === '1';   // старі довгі пости про ракети зі скріном ВИМКНЕНО (рішення власника), замість них — cruise-post.mjs
 const BALL_POSTS = process.env.BALL_POSTS !== '0';          // пости про балістику (ball-post.mjs): лише ракети, що вже на мапі; BALL_POSTS=0 вимикає
 const BALLISTIC_THREAT_BLINK = process.env.BALLISTIC_THREAT_BLINK !== '0'; // червоні квадрати і для «загрози балістики», не лише для пусків
 const ALERTS_LAYER = process.env.ALERTS_LAYER === '1';                       // за замовчуванням тривог на скрінах НЕМАЄ (заважають бачити цілі); ALERTS_LAYER=1 — увімкнути
@@ -517,6 +519,20 @@ async function ballSimPass() {
     if (res.ok && !edit) { w.mid = res.result && res.result.message_id; S.last = Date.now(); saveState(); }
   }
 }
+// ── КРИЛАТІ РАКЕТИ (CruiseSim): одна хвиля — один короткий пост, який доповнюється ──
+async function cruisePass() {
+  if (!CRUISE_POSTS) return;
+  const list = await page.evaluate(() => {
+    const C = window.CruiseSim; if (!C || !C.list) return null;
+    return C.list().filter(b => b && !b.st && b.p).map(b => ({ h: String(b.h), ty: b.ty, k: b.k || 1, tu: b.tu || 0, v: b.v, p: [b.p[0], b.p[1]], wp: (b.wp || []).map(w => [w.ll[0], w.ll[1], w.n]) }));
+  });
+  if (!list) return;
+  const S = state.cruise = state.cruise || {}, r = cruisePlan(list, S, Date.now()); if (!r) return;
+  const html = cruiseText(r.w) + (footerHtml ? '\n\n' + footerHtml : '');
+  const res = r.edit ? await editText(r.w.mid, html) : await sendText(html);
+  console.log(`Крилаті: ${r.edit ? 'правка' : 'пост'}, ракет ${r.w.n}`, JSON.stringify(res).slice(0, 120));
+  if (res.ok && !r.edit) { r.w.mid = res.result && res.result.message_id; saveState(); }
+}
 // цілі, про які вже повідомили ракети Яструба (щоб «Пуск балістики … → Київ» з новин не дублював)
 async function bsimTargets() {
   return (await safe('BallSim цілі', () => page.evaluate(() => (window.BallSim && BallSim.list ? BallSim.list().filter(x => x && !x.gone && x.tg).map(x => x.tg.n) : [])), [])) || [];
@@ -918,6 +934,7 @@ for (;;) {
     if (!RUN_SEC && Date.now() < mapReadyAt) await page.waitForTimeout(mapReadyAt - Date.now());
     if (Date.now() >= mapReadyAt) {
       await run('urgent', 'ракети Яструба', ballSimPass);
+      await run('urgent', 'крилаті ракети', cruisePass);
       await run('urgent', 'балістика', ballisticLivePass);
       await run('soft', 'ракети', () => summaryPass('missile', 'missile', 'Ракети'));
       await run('soft', 'ситуація', () => summaryPass('situation', 'drone', 'Ситуація БпЛА'));
